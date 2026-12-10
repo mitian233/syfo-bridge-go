@@ -15,6 +15,7 @@ import (
 	"github.com/mitian233/syfo-bridge-go/internal/client"
 	"github.com/mitian233/syfo-bridge-go/internal/realtime"
 	"github.com/mitian233/syfo-bridge-go/internal/service"
+	"github.com/mitian233/syfo-bridge-go/internal/session"
 	"github.com/mitian233/syfo-bridge-go/internal/targets"
 )
 
@@ -638,20 +639,36 @@ func buildTools() []toolDefinition {
 	}
 }
 
+// ServerOptions configures the Syfo MCP server.
+type ServerOptions struct {
+	ConfigDir   string
+	SessionPath string
+}
+
 // Server serves the Syfo MCP protocol over newline-delimited JSON-RPC 2.0 stdio.
 type Server struct {
-	tools   []toolDefinition
-	toolMap map[string]toolDefinition
+	tools       []toolDefinition
+	toolMap     map[string]toolDefinition
+	sessionPath string
 }
 
 // NewServer constructs a Syfo MCP server with all 11 tools registered.
 func NewServer() *Server {
+	return NewServerWithOptions(ServerOptions{})
+}
+
+// NewServerWithOptions constructs a Syfo MCP server with explicit configuration options.
+func NewServerWithOptions(opts ServerOptions) *Server {
 	tools := buildTools()
 	m := make(map[string]toolDefinition, len(tools))
 	for _, t := range tools {
 		m[t.Name] = t
 	}
-	return &Server{tools: tools, toolMap: m}
+	sessionPath := strings.TrimSpace(opts.SessionPath)
+	if sessionPath == "" && strings.TrimSpace(opts.ConfigDir) != "" {
+		sessionPath = session.SessionPathForConfigDir(opts.ConfigDir)
+	}
+	return &Server{tools: tools, toolMap: m, sessionPath: sessionPath}
 }
 
 // ServeStdio reads JSON-RPC 2.0 messages from in and writes responses to out until EOF or ctx cancellation.
@@ -800,7 +817,7 @@ func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) er
 				if params.Arguments == nil {
 					params.Arguments = map[string]any{}
 				}
-				c, err := client.New(client.Options{})
+				c, err := client.New(client.Options{SessionPath: s.sessionPath})
 				if err != nil {
 					send(rpcResponse{JSONRPC: "2.0", ID: reqCopy.ID, Result: errResult(err)})
 					return

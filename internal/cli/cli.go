@@ -42,6 +42,9 @@ Usage:
   syfo-bridge watch [--target <target> | --channel <target>] [--server <slug>] [--json]
   syfo-bridge attachment <attachmentId> [--out <path>] [--overwrite] [--json]
 
+Global options:
+  --config-dir <dir>                  Configuration directory containing session.json
+
 Use -- to end options. --password-stdin requires --email.
 
 Targets:
@@ -52,11 +55,12 @@ Targets:
   dm:@name                            Direct message with agent or human
 
 Environment:
-  SYFO_BASE_URL       Default https://app.syfo.ai
-  SYFO_WS_URL         Default wss://gateway.syfo.ai
-  SYFO_SERVER         Override the default workspace slug
-  SYFO_BRIDGE_SESSION Custom path to session.json
-  SYFO_BRIDGE_COOKIE  Override session Cookie header directly
+  SYFO_BASE_URL          Default https://app.syfo.ai
+  SYFO_WS_URL            Default wss://gateway.syfo.ai
+  SYFO_SERVER            Override the default workspace slug
+  SYFO_BRIDGE_CONFIG_DIR Custom configuration directory (default ~/.config/syfo-bridge)
+  SYFO_BRIDGE_SESSION    Custom path to session.json
+  SYFO_BRIDGE_COOKIE     Override session Cookie header directly
 `
 
 const maxSafeInt = int64(9007199254740991)
@@ -105,7 +109,9 @@ var (
 )
 
 func knownFlags() map[string]bool {
-	m := make(map[string]bool)
+	m := map[string]bool{
+		"config-dir": true,
+	}
 	for k := range boolFlags {
 		m[k] = true
 	}
@@ -220,7 +226,7 @@ func parseArgs(argv []string) (*parsedArgs, error) {
 		allowedSet[f] = true
 	}
 	checkFlagAllowed := func(k string) error {
-		if k == "help" || k == "json" {
+		if k == "help" || k == "json" || k == "config-dir" {
 			return nil
 		}
 		if !allowedSet[k] {
@@ -459,8 +465,15 @@ func confirmSession(ctx context.Context, c *client.SyfoClient, action string) (m
 	}, nil
 }
 
+func resolveSessionPath(flags *parsedArgs) string {
+	if dir := flags.strings["config-dir"]; dir != "" {
+		return session.SessionPathForConfigDir(dir)
+	}
+	return session.GetSessionPath()
+}
+
 func handleAuth(ctx context.Context, sub string, flags *parsedArgs, ioStreams IO) (int, error) {
-	sessionPath := session.GetSessionPath()
+	sessionPath := resolveSessionPath(flags)
 	noPersist := false
 
 	switch sub {
@@ -762,7 +775,7 @@ func runInner(ctx context.Context, argv []string, ioStreams IO) (int, error) {
 		return handleAuth(ctx, sub, flags, ioStreams)
 	}
 
-	c, err := client.New(client.Options{})
+	c, err := client.New(client.Options{SessionPath: resolveSessionPath(flags)})
 	if err != nil {
 		return 1, err
 	}

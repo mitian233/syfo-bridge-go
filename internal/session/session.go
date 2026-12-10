@@ -66,10 +66,22 @@ func NewUUID() string {
 		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
+func expandHome(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if p == "~" {
+				return home
+			}
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
+}
+
 // GetConfigDir returns the configuration directory for syfo-bridge.
 func GetConfigDir() string {
-	if v := os.Getenv("SYFO_BRIDGE_CONFIG_DIR"); v != "" {
-		return v
+	if v := strings.TrimSpace(os.Getenv("SYFO_BRIDGE_CONFIG_DIR")); v != "" {
+		return expandHome(v)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -78,10 +90,15 @@ func GetConfigDir() string {
 	return filepath.Join(home, ".config", "syfo-bridge")
 }
 
+// SessionPathForConfigDir returns the session.json path inside configDir.
+func SessionPathForConfigDir(configDir string) string {
+	return filepath.Join(expandHome(strings.TrimSpace(configDir)), "session.json")
+}
+
 // GetSessionPath returns the path to session.json.
 func GetSessionPath() string {
-	if v := os.Getenv("SYFO_BRIDGE_SESSION"); v != "" {
-		return v
+	if v := strings.TrimSpace(os.Getenv("SYFO_BRIDGE_SESSION")); v != "" {
+		return expandHome(v)
 	}
 	return filepath.Join(GetConfigDir(), "session.json")
 }

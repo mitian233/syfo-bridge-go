@@ -32,6 +32,8 @@ go test -v -race ./...
 
 Session cookies are stored in `~/.config/syfo-bridge/session.json` (`0600`). The containing directory must have mode `0700`.
 
+To use a custom configuration directory, pass `--config-dir <dir>` to `syfo-bridge` or `syfo-bridge-mcp`, or set `SYFO_BRIDGE_CONFIG_DIR` (or `SYFO_BRIDGE_SESSION` for a custom `session.json` path).
+
 1. **Email / Password (no browser)**:
    ```bash
    syfo-bridge auth login --email you@company.com
@@ -77,9 +79,11 @@ syfo-bridge attachment <attachmentId> --out ./downloads --overwrite
 
 ```bash
 agy mcp add syfo-bridge --command syfo-bridge-mcp
+# Or with a custom config directory:
+syfo-bridge-mcp --config-dir /path/to/config-dir
 ```
 
-Set `SYFO_SERVER` in the MCP server environment (or pass `server` per tool call) to choose the workspace.
+Set `SYFO_SERVER` in the MCP server environment (or pass `server` per tool call) to choose the workspace, and pass `--config-dir <dir>` (or set `SYFO_BRIDGE_CONFIG_DIR`) to customize where `session.json` is stored.
 
 Available MCP tools:
 - `syfo_auth_status`

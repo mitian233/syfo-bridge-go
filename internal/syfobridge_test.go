@@ -867,4 +867,57 @@ func TestCLIBinaryAndMCPBinaryEndToEnd(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatalf("upstream request was not cancelled")
 	}
+
+	// Custom --config-dir overrides env for both CLI and MCP
+	customDir := filepath.Join(t.TempDir(), "custom-cfg")
+	if err := os.MkdirAll(customDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wantSessionPath := filepath.Join(customDir, "session.json")
+
+	code, stdout, stderr = runCLI("auth", "status", "--config-dir", customDir, "--json")
+	if code != 1 || !strings.Contains(stdout, wantSessionPath) {
+		t.Fatalf("cli --config-dir failed: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	mcpCustomCmd := exec.Command(mcpBin, "--config-dir", customDir)
+	mcpCustomCmd.Env = env
+	customStdin, _ := mcpCustomCmd.StdinPipe()
+	customStdout, _ := mcpCustomCmd.StdoutPipe()
+	if err := mcpCustomCmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = customStdin.Close()
+		_ = mcpCustomCmd.Process.Kill()
+		_ = mcpCustomCmd.Wait()
+	}()
+
+	customReader := bufio.NewReader(customStdout)
+	callCustom := func(msg map[string]any) map[string]any {
+		msg["jsonrpc"] = "2.0"
+		b, _ := json.Marshal(msg)
+		_, _ = customStdin.Write(append(b, '\n'))
+		line, err := customReader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read custom MCP failed: %v", err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal([]byte(line), &out); err != nil {
+			t.Fatalf("invalid custom MCP JSON: %v (%s)", err, line)
+		}
+		return out
+	}
+	_ = callCustom(map[string]any{
+		"id": 1, "method": "initialize",
+		"params": map[string]any{"protocolVersion": "2024-11-05", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "test", "version": "0.1.0"}},
+	})
+	authResp := callCustom(map[string]any{
+		"id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "syfo_auth_status", "arguments": map[string]any{}},
+	})
+	authText := authResp["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(authText, wantSessionPath) {
+		t.Fatalf("mcp --config-dir did not use %s, got: %s", wantSessionPath, authText)
+	}
 }
