@@ -1,0 +1,95 @@
+# syfo-bridge (Go)
+
+Zero-dependency Go rewrite of [syfo-bridge](https://github.com/mitian233/syfo-bridge) — headless CLI and MCP frontend for communicating with Syfo agents and channels directly as the human user without a browser.
+
+## Build & Installation
+
+Requires Go 1.19+ (uses only the Go standard library; zero third-party dependencies).
+
+```bash
+cd syfo-bridge-go
+make build
+# Binaries are built to ./bin/syfo-bridge and ./bin/syfo-bridge-mcp
+
+# Or install directly to ~/.local/bin:
+make install
+```
+
+Or build directly with `go build`:
+
+```bash
+go build -o ~/.local/bin/syfo-bridge ./cmd/syfo-bridge
+go build -o ~/.local/bin/syfo-bridge-mcp ./cmd/syfo-bridge-mcp
+```
+
+## Testing
+
+```bash
+go test -v -race ./...
+```
+
+## Authentication
+
+Session cookies are stored in `~/.config/syfo-bridge/session.json` (`0600`). The containing directory must have mode `0700`.
+
+1. **Email / Password (no browser)**:
+   ```bash
+   syfo-bridge auth login --email you@company.com
+   ```
+   For a piped password, use `auth login --email <email> --password-stdin`. The terminal password prompt hides what you type.
+2. **Import Session Cookie / Better Auth Token** (e.g. if using Google OAuth):
+   ```bash
+   syfo-bridge auth set-cookie
+   ```
+   Paste the value at the hidden terminal prompt or pipe it on stdin.
+3. **Check Status**:
+   ```bash
+   syfo-bridge auth status
+   ```
+
+Pick a default workspace with `syfo-bridge auth login --server <slug>`, or set `SYFO_SERVER`. Run `syfo-bridge servers` to list the workspaces visible to your account.
+
+## CLI Usage
+
+```bash
+# List channels / unread channels / threads in a channel / members in a channel
+syfo-bridge channels --unread
+syfo-bridge threads '#team-updates'
+syfo-bridge members --channel '#team-updates'
+
+# Read channel or thread
+syfo-bridge read '#team-updates' --limit 10
+syfo-bridge read '#team-updates:<parentMsgId>' --limit 20
+
+# Send message with automatic @mention resolution (wakes mention-only agents)
+syfo-bridge send '#team-updates:<parentMsgId>' '@张三 请同步当前进展' --wait-reply 60
+
+# Direct message
+syfo-bridge dm '@张三' '帮我看一下这个分支'
+
+# Search / realtime watch / attachment download
+syfo-bridge search 'roadmap' --channel '#team-updates'
+syfo-bridge watch --channel '#team-updates'
+syfo-bridge attachment <attachmentId> --out ./downloads --overwrite
+```
+
+## MCP Registration
+
+```bash
+agy mcp add syfo-bridge --command syfo-bridge-mcp
+```
+
+Set `SYFO_SERVER` in the MCP server environment (or pass `server` per tool call) to choose the workspace.
+
+Available MCP tools:
+- `syfo_auth_status`
+- `syfo_list_servers`
+- `syfo_list_channels`
+- `syfo_list_channel_threads`
+- `syfo_list_members`
+- `syfo_read_messages`
+- `syfo_send_message`
+- `syfo_wait_for_reply`
+- `syfo_search_messages`
+- `syfo_mark_read`
+- `syfo_download_attachment`
