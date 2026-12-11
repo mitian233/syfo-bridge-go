@@ -11,6 +11,22 @@ import (
 	"github.com/mitian233/syfo-bridge-go/internal/targets"
 )
 
+var taskStatuses = [...]string{"todo", "in_progress", "in_review", "done", "closed"}
+
+func TaskStatuses() []string {
+	statuses := taskStatuses
+	return statuses[:]
+}
+
+func ValidTaskStatus(status string) bool {
+	for _, allowed := range taskStatuses {
+		if status == allowed {
+			return true
+		}
+	}
+	return false
+}
+
 func taskChannelID(ctx context.Context, c *client.SyfoClient, slug, channel string) (string, error) {
 	resolved, err := targets.ResolveTarget(ctx, c, slug, channel, targets.ResolveOptions{})
 	if err != nil {
