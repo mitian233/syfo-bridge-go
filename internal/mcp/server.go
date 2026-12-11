@@ -189,7 +189,7 @@ func reqUUID(args map[string]any, key string) (string, error) {
 
 func buildTools() []toolDefinition {
 	readOnly := map[string]any{"readOnlyHint": true}
-	return []toolDefinition{
+	return append([]toolDefinition{
 		{
 			Name:        "syfo_auth_status",
 			Description: "Check whether syfo-bridge has an authenticated Syfo human session cookie and inspect the active user.",
@@ -636,7 +636,7 @@ func buildTools() []toolDefinition {
 				})
 			},
 		},
-	}
+	}, taskTools(readOnly)...)
 }
 
 // ServerOptions configures the Syfo MCP server.
@@ -652,7 +652,7 @@ type Server struct {
 	sessionPath string
 }
 
-// NewServer constructs a Syfo MCP server with all 11 tools registered.
+// NewServer constructs a Syfo MCP server with the registered tools.
 func NewServer() *Server {
 	return NewServerWithOptions(ServerOptions{})
 }

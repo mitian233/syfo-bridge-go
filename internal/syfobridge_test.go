@@ -68,7 +68,7 @@ func textResp(status int, body string, headers map[string][]string) *http.Respon
 	}
 }
 
-func boolPtr(b bool) *bool { return &b }
+func boolPtr(b bool) *bool    { return &b }
 func strPtr(s string) *string { return &s }
 
 func TestParseCookieInputAndRotation(t *testing.T) {
@@ -702,9 +702,73 @@ func TestCLIBinaryAndMCPBinaryEndToEnd(t *testing.T) {
 
 	pollingCh := make(chan struct{}, 1)
 	disconnectedCh := make(chan struct{}, 1)
+	removedTask := make(chan struct{}, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.URL.Path == "/api/v1/servers/test/tasks":
+			if r.Method == http.MethodPost {
+				var body map[string]any
+				if json.NewDecoder(r.Body).Decode(&body) != nil || body["title"] != "Prepare report" || body["channelId"] != "ch" {
+					t.Errorf("unexpected task creation body: %v", body)
+				}
+				fmt.Fprintf(w, `{"task":{"id":%q}}`, parentUUID)
+				return
+			}
+			q := r.URL.Query()
+			if r.Method != http.MethodGet || q.Get("format") != "columnar" || q.Get("channelId") != "ch" || q.Get("scope") != "mine" || !reflect.DeepEqual(q["status"], []string{"todo", "in_progress"}) {
+				t.Errorf("unexpected task list request: %s %s", r.Method, r.URL)
+			}
+			fmt.Fprintf(w, `{"tasks":{"columns":["id","status","assigneeId"],"rows":[[%q,"todo",null]]},"nextCursor":"more","format":"columnar"}`, parentUUID)
+		case r.URL.Path == "/api/v1/servers/test/messages/"+parentUUID+"/task":
+			var body map[string]any
+			if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&body) != nil || body == nil || len(body) != 0 {
+				t.Errorf("unexpected task conversion request: %s %v", r.Method, body)
+			}
+			fmt.Fprintf(w, `{"task":{"id":%q}}`, parentUUID)
+		case r.URL.Path == "/api/v1/servers/test/tasks/"+parentUUID:
+			if r.Method == http.MethodDelete {
+				removedTask <- struct{}{}
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			if r.Method == http.MethodPatch {
+				var body map[string]any
+				if json.NewDecoder(r.Body).Decode(&body) != nil || !reflect.DeepEqual(body, map[string]any{"nextAction": nil}) {
+					t.Errorf("unexpected task metadata body: %v", body)
+				}
+			}
+			fmt.Fprintf(w, `{"task":{"id":%q,"nextAction":null}}`, parentUUID)
+		case r.URL.Path == "/api/v1/servers/test/tasks/"+parentUUID+"/status":
+			var body map[string]any
+			if r.Method != http.MethodPatch || json.NewDecoder(r.Body).Decode(&body) != nil {
+				t.Errorf("unexpected task status request: %s %v", r.Method, body)
+			}
+			if body["status"] == "done" {
+				w.WriteHeader(http.StatusConflict)
+				fmt.Fprint(w, `{"error":"cannot finish"}`)
+				return
+			}
+			if body["status"] != "in_progress" {
+				t.Errorf("unexpected status body: %v", body)
+			}
+			fmt.Fprintf(w, `{"task":{"id":%q,"status":"in_progress"}}`, parentUUID)
+		case r.URL.Path == "/api/v1/servers/test/tasks/"+parentUUID+"/assignee":
+			if r.Method == http.MethodGet {
+				fmt.Fprint(w, `{"candidates":[{"type":"agent","id":"agent-1"}]}`)
+				return
+			}
+			var body map[string]any
+			if r.Method != http.MethodPut || json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 1 {
+				t.Errorf("unexpected assignee request: %s %v", r.Method, body)
+			}
+			assignee, ok := body["assignee"]
+			if !ok || assignee != nil && !reflect.DeepEqual(assignee, map[string]any{"type": "agent", "id": "agent-1"}) {
+				t.Errorf("unexpected assignee: %v", body)
+			}
+			fmt.Fprintf(w, `{"task":{"id":%q,"assignee":`, parentUUID)
+			_ = json.NewEncoder(w).Encode(assignee)
+			fmt.Fprint(w, `}}`)
 		case strings.HasSuffix(r.URL.Path, "/channels"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"channels": []any{map[string]any{"id": "ch", "name": "general"}}})
 		case strings.HasSuffix(r.URL.Path, "/threads"):
@@ -830,8 +894,14 @@ func TestCLIBinaryAndMCPBinaryEndToEnd(t *testing.T) {
 	sendMCP(map[string]any{"id": 2, "method": "tools/list", "params": map[string]any{}})
 	listResp := readMCP()
 	toolsList := listResp["result"].(map[string]any)["tools"].([]any)
-	if len(toolsList) != 11 {
-		t.Fatalf("expected 11 MCP tools, got %d", len(toolsList))
+	for _, name := range []string{"syfo_read_messages", "syfo_list_tasks", "syfo_get_task", "syfo_create_task", "syfo_update_task", "syfo_assign_task"} {
+		found := false
+		for _, tool := range toolsList {
+			found = found || tool.(map[string]any)["name"] == name
+		}
+		if !found {
+			t.Errorf("MCP tool %s is missing", name)
+		}
 	}
 
 	sendMCP(map[string]any{"id": 3, "method": "tools/call", "params": map[string]any{
@@ -841,6 +911,37 @@ func TestCLIBinaryAndMCPBinaryEndToEnd(t *testing.T) {
 	text := readResp["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 	if !strings.Contains(text, `"hello"`) || !strings.Contains(text, `"nextBeforeSeq": 6`) {
 		t.Fatalf("unexpected syfo_read_messages output: %s", text)
+	}
+
+	callTask := func(name string, args map[string]any, wants ...string) {
+		t.Helper()
+		sendMCP(map[string]any{"id": 20, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
+		resp := readMCP()
+		result, ok := resp["result"].(map[string]any)
+		if !ok || result["isError"] == true {
+			t.Fatalf("%s failed: %v", name, resp)
+		}
+		text := result["content"].([]any)[0].(map[string]any)["text"].(string)
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%s returned %s, want %q", name, text, want)
+			}
+		}
+	}
+	callTask("syfo_list_tasks", map[string]any{"channel": "#general", "status": []string{"todo", "in_progress"}, "scope": "mine"}, `"nextCursor": "more"`, `"assigneeId": null`, `"status": "todo"`)
+	callTask("syfo_get_task", map[string]any{"taskId": parentUUID}, `"nextAction": null`)
+	callTask("syfo_create_task", map[string]any{"channel": "#general", "title": "Prepare report"}, parentUUID)
+	callTask("syfo_create_task", map[string]any{"messageId": parentUUID}, parentUUID)
+	callTask("syfo_update_task", map[string]any{"taskId": parentUUID, "nextAction": nil}, `"nextAction": null`)
+	callTask("syfo_update_task", map[string]any{"taskId": parentUUID, "status": "in_progress"}, `"status": "in_progress"`)
+	callTask("syfo_update_task", map[string]any{"taskId": parentUUID, "status": "done", "nextAction": nil}, `"partialSuccess": true`, `"failed": "status"`, `"nextAction": null`)
+	callTask("syfo_assign_task", map[string]any{"taskId": parentUUID, "assignee": map[string]any{"type": "agent", "id": "agent-1"}}, `"id": "agent-1"`)
+	callTask("syfo_assign_task", map[string]any{"taskId": parentUUID, "assignee": nil}, `"assignee": null`)
+	callTask("syfo_remove_task_marker", map[string]any{"taskId": parentUUID}, `"removed": true`, parentUUID)
+	select {
+	case <-removedTask:
+	default:
+		t.Fatal("task marker was not deleted")
 	}
 
 	// Invalid input rejected
