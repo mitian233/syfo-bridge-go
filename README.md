@@ -75,6 +75,14 @@ syfo-bridge watch --channel '#team-updates'
 syfo-bridge attachment <attachmentId> --out ./downloads --overwrite
 ```
 
+### Upload files
+
+`syfo-bridge upload '#team-updates' ./report.pdf` uploads one local file without posting a message. Copy `attachment.id` from its JSON output. Use `--attachment-ids` with `send`, `dm`, or `task create` in the same channel. Separate multiple IDs with commas. `send --file` still reads message text.
+
+```bash
+syfo-bridge send '#team-updates' 'Weekly report' --attachment-ids "$attachment_id"
+```
+
 ### Tasks
 
 Task commands print JSON and accept `--server <slug>`. Use the task `id` from `task list` or `task create` in subsequent commands.
@@ -114,6 +122,7 @@ Available MCP tools:
 - `syfo_search_messages`
 - `syfo_mark_read`
 - `syfo_download_attachment`
+- `syfo_upload_attachment` — pass `channel`, `path` on the MCP host and optionally `server`. Use the returned `attachment.id` in the `attachmentIds` array of `syfo_send_message` or `syfo_create_task` in the same channel.
 - `syfo_list_tasks` — list workspace or channel tasks with optional filters and pagination
 - `syfo_get_task` — read task details by task UUID
 - `syfo_create_task` — create a task in a channel or convert an existing message

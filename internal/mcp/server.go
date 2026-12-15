@@ -394,6 +394,28 @@ func buildTools() []toolDefinition {
 			},
 		},
 		{
+			Name:        "syfo_upload_attachment",
+			Description: "Upload one local file to a Syfo channel, existing thread or DM without posting. Use attachment.id in attachmentIds on syfo_send_message or syfo_create_task for the same channel.",
+			InputSchema: map[string]any{"type": "object", "required": []string{"channel", "path"}, "properties": map[string]any{
+				"channel": map[string]any{"type": "string"}, "path": map[string]any{"type": "string", "description": "File path on the MCP host"}, "server": map[string]any{"type": "string"},
+			}},
+			Handler: func(ctx context.Context, c *client.SyfoClient, args map[string]any) (any, error) {
+				channel, err := reqNonBlank(args, "channel")
+				if err != nil {
+					return nil, err
+				}
+				path, err := reqNonBlank(args, "path")
+				if err != nil {
+					return nil, err
+				}
+				server, _, err := optNonBlank(args, "server")
+				if err != nil {
+					return nil, err
+				}
+				return service.UploadAttachment(ctx, c, server, channel, path)
+			},
+		},
+		{
 			Name:        "syfo_send_message",
 			Description: "Send a message to a Syfo channel, thread, or DM as the logged-in human user. Automatically converts plain '@Name' mentions into Syfo structured mentions so mention-only agents wake reliably.",
 			InputSchema: map[string]any{
@@ -402,6 +424,7 @@ func buildTools() []toolDefinition {
 				"properties": map[string]any{
 					"target":           map[string]any{"type": "string", "description": "Channel name/UUID, thread ref ('#ch:parentMsgId' or 'thread:parentMsgId'), or 'dm:@name'"},
 					"text":             map[string]any{"type": "string", "description": "Message markdown body; plain '@Name' mentions are auto-resolved"},
+					"attachmentIds":    map[string]any{"type": "array", "items": map[string]any{"type": "string", "format": "uuid"}, "description": "IDs returned by syfo_upload_attachment for this channel"},
 					"server":           map[string]any{"type": "string", "description": "Workspace slug (defaults to SYFO_SERVER, then the saved session default)"},
 					"mentions":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional explicit agent/human names to ensure are @mentioned"},
 					"replyToMessageId": map[string]any{"type": "string", "format": "uuid", "description": "Optional quoted reply message UUID"},
@@ -416,6 +439,10 @@ func buildTools() []toolDefinition {
 					return nil, err
 				}
 				text, err := reqNonBlank(args, "text")
+				if err != nil {
+					return nil, err
+				}
+				ids, err := attachmentIDsFromArgs(args)
 				if err != nil {
 					return nil, err
 				}
@@ -445,6 +472,7 @@ func buildTools() []toolDefinition {
 				}
 				return service.SendToTarget(ctx, service.ClientAdapter{SyfoClient: c}, service.SendOptions{
 					ServerSlug:       srv,
+					AttachmentIDs:    ids,
 					Target:           target,
 					Text:             text,
 					ExplicitMentions: mentionsList,
@@ -861,4 +889,18 @@ func canonicalID(raw json.RawMessage) string {
 		return string(raw)
 	}
 	return string(b)
+}
+
+func attachmentIDsFromArgs(args map[string]any) ([]string, error) {
+	ids, err := optStringSlice(args, "attachmentIds")
+	if err != nil {
+		return nil, err
+	}
+	for i, id := range ids {
+		ids[i] = strings.TrimSpace(id)
+		if !targets.IsUUID(ids[i]) {
+			return nil, fmt.Errorf("attachmentIds must contain UUIDs")
+		}
+	}
+	return ids, nil
 }

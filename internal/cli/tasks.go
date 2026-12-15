@@ -103,15 +103,9 @@ func createTask(ctx context.Context, c *client.SyfoClient, slug string, args []s
 	if len(args) != 2 || strings.TrimSpace(args[0]) == "" || strings.TrimSpace(args[1]) == "" {
 		return nil, fmt.Errorf("Usage: syfo-bridge task create <channel> <title>")
 	}
-	var attachments []string
-	if ids := flags.strings["attachment-ids"]; ids != "" {
-		attachments = strings.Split(ids, ",")
-		for i, id := range attachments {
-			if !targets.IsUUID(id) {
-				return nil, fmt.Errorf("--attachment-ids must contain UUIDs")
-			}
-			attachments[i] = strings.TrimSpace(id)
-		}
+	attachments, err := parseAttachmentIDs(flags.strings["attachment-ids"])
+	if err != nil {
+		return nil, err
 	}
 	var artifacts []any
 	if raw := flags.strings["artifact-references"]; raw != "" {
@@ -179,4 +173,18 @@ func assignTask(ctx context.Context, c *client.SyfoClient, slug, id string, args
 		return nil, fmt.Errorf("Assignee name must not be blank")
 	}
 	return service.AssignTask(ctx, c, slug, id, name, nil)
+}
+
+func parseAttachmentIDs(raw string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	ids := strings.Split(raw, ",")
+	for i, id := range ids {
+		ids[i] = strings.TrimSpace(id)
+		if !targets.IsUUID(ids[i]) {
+			return nil, fmt.Errorf("--attachment-ids must contain UUIDs")
+		}
+	}
+	return ids, nil
 }

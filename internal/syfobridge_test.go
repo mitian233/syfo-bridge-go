@@ -703,14 +703,50 @@ func TestCLIBinaryAndMCPBinaryEndToEnd(t *testing.T) {
 	pollingCh := make(chan struct{}, 1)
 	disconnectedCh := make(chan struct{}, 1)
 	removedTask := make(chan struct{}, 1)
+	file := filepath.Join(t.TempDir(), "报告.txt")
+	if err := os.WriteFile(file, []byte("hello"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.URL.Path == "/api/v1/servers/test/attachments/upload-url" || r.URL.Path == "/api/v1/servers/test/channels/ch/attachments":
+			var body map[string]any
+			if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&body) != nil || body["fileName"] != "报告.txt" || body["sizeBytes"] != float64(5) {
+				t.Errorf("bad upload metadata: %v", body)
+			}
+			if strings.HasSuffix(r.URL.Path, "/upload-url") {
+				if body["mimeType"] != "text/plain" {
+					t.Errorf("bad MIME: %v", body)
+				}
+				fmt.Fprint(w, `{"uploadUrl":"/put?signature=private","storageKey":"key","mimeType":"application/octet-stream"}`)
+			} else {
+				if body["storageKey"] != "key" || body["mimeType"] != "application/octet-stream" {
+					t.Errorf("bad registration: %v", body)
+				}
+				fmt.Fprintf(w, `{"attachment":{"id":%q}}`, parentUUID)
+			}
+		case r.URL.Path == "/put":
+			data, err := io.ReadAll(r.Body)
+			if err != nil || r.Method != "PUT" || string(data) != "hello" || r.ContentLength != 5 || r.Header.Get("Content-Type") != "application/octet-stream" || r.URL.Query().Get("signature") != "private" {
+				t.Error("bad upload")
+			}
+			w.WriteHeader(204)
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/messages"):
+			var body map[string]any
+			if json.NewDecoder(r.Body).Decode(&body) != nil || !reflect.DeepEqual(body["attachmentIds"], []any{parentUUID}) {
+				t.Errorf("bad message: %v", body)
+			}
+			fmt.Fprint(w, `{"message":{"id":"sent-file","seq":7}}`)
 		case r.URL.Path == "/api/v1/servers/test/tasks":
 			if r.Method == http.MethodPost {
 				var body map[string]any
 				if json.NewDecoder(r.Body).Decode(&body) != nil || body["title"] != "Prepare report" || body["channelId"] != "ch" {
 					t.Errorf("unexpected task creation body: %v", body)
+				}
+				if ids, ok := body["attachmentIds"]; ok && reflect.DeepEqual(ids, []any{parentUUID}) {
+					fmt.Fprintf(w, `{"task":{"id":%q,"title":"With file"}}`, parentUUID)
+					return
 				}
 				fmt.Fprintf(w, `{"task":{"id":%q}}`, parentUUID)
 				return
@@ -848,11 +884,18 @@ func TestCLIBinaryAndMCPBinaryEndToEnd(t *testing.T) {
 		t.Fatalf("search failed: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 
+	for _, args := range [][]string{{"upload", "#general", file}, {"send", "#general", "report", "--attachment-ids", parentUUID, "--json"}} {
+		code, out, stderr := runCLI(args...)
+		if code != 0 || !strings.Contains(out, map[string]string{"upload": parentUUID, "send": "sent-file"}[args[0]]) {
+			t.Fatalf("%v: %s %s", args, out, stderr)
+		}
+	}
 	for _, tc := range []struct {
 		args []string
 		code int
 		want string
 	}{
+		{[]string{"create", "#general", "Prepare report", "--attachment-ids", parentUUID}, 0, `"title": "With file"`},
 		{[]string{"list", "--channel", "#general", "--status", "todo,in_progress", "--scope", "mine"}, 0, `"nextCursor": "more"`},
 		{[]string{"get", parentUUID}, 0, `"nextAction": null`},
 		{[]string{"create", "#general", "Prepare report"}, 0, parentUUID},
@@ -954,9 +997,12 @@ func TestCLIBinaryAndMCPBinaryEndToEnd(t *testing.T) {
 			}
 		}
 	}
+	callTask("syfo_upload_attachment", map[string]any{"channel": "#general", "path": file}, parentUUID)
+	callTask("syfo_send_message", map[string]any{"target": "#general", "text": "report", "attachmentIds": []string{parentUUID}}, "sent-file")
 	callTask("syfo_list_tasks", map[string]any{"channel": "#general", "status": []string{"todo", "in_progress"}, "scope": "mine"}, `"nextCursor": "more"`, `"assigneeId": null`, `"status": "todo"`)
 	callTask("syfo_get_task", map[string]any{"taskId": parentUUID}, `"nextAction": null`)
 	callTask("syfo_create_task", map[string]any{"channel": "#general", "title": "Prepare report"}, parentUUID)
+	callTask("syfo_create_task", map[string]any{"channel": "#general", "title": "Prepare report", "attachmentIds": []string{parentUUID}}, `"title": "With file"`)
 	callTask("syfo_create_task", map[string]any{"messageId": parentUUID}, parentUUID)
 	callTask("syfo_update_task", map[string]any{"taskId": parentUUID, "nextAction": nil}, `"nextAction": null`)
 	callTask("syfo_update_task", map[string]any{"taskId": parentUUID, "status": "in_progress"}, `"status": "in_progress"`)

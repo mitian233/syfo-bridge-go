@@ -41,7 +41,7 @@ func ScrubErrorText(value string, secrets []string) string {
 			continue
 		}
 		forms := map[string]struct{}{
-			secret:                 {},
+			secret:                  {},
 			url.QueryEscape(secret): {},
 		}
 		if b, err := json.Marshal(secret); err == nil && len(b) >= 2 {
@@ -283,6 +283,7 @@ type RequestOptions struct {
 	Method         string
 	Headers        http.Header
 	Body           []byte
+	upload         *io.SectionReader
 	RawResponse    bool
 	Secrets        []string
 	OnSessionError func(error)
@@ -373,7 +374,9 @@ func (c *SyfoClient) RequestRaw(ctx context.Context, endpoint string, opts Reque
 		}
 
 		var bodyReader io.Reader
-		if body != nil {
+		if opts.upload != nil {
+			bodyReader = opts.upload
+		} else if body != nil {
 			bodyReader = bytes.NewReader(body)
 		}
 		req, err := http.NewRequestWithContext(ctx, method, curURL.String(), bodyReader)
@@ -381,6 +384,12 @@ func (c *SyfoClient) RequestRaw(ctx context.Context, endpoint string, opts Reque
 			return nil, err
 		}
 		req.Header = reqHeaders
+		if opts.upload != nil {
+			req.ContentLength = opts.upload.Size()
+			if req.ContentLength == 0 {
+				req.Body = http.NoBody
+			}
+		}
 
 		resp, err = c.HTTPClient.Do(req)
 		if err != nil {
@@ -414,6 +423,9 @@ func (c *SyfoClient) RequestRaw(ctx context.Context, endpoint string, opts Reque
 		}
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
+		if opts.upload != nil {
+			return nil, errors.New("Unexpected upload redirect")
+		}
 
 		if hop == maxRedirects {
 			return nil, errors.New("Too many Syfo API redirects")
