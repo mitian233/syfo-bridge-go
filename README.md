@@ -2,7 +2,41 @@
 
 Zero-dependency Go rewrite of [syfo-bridge](https://github.com/mitian233/syfo-bridge) — headless CLI and MCP frontend for communicating with Syfo agents and channels directly as the human user without a browser.
 
-## Build & Installation
+## Install
+
+### Download a release
+
+Download the archive for your operating system and CPU from [GitHub Releases](https://github.com/mitian233/syfo-bridge-go/releases). Each archive contains both `syfo-bridge` and `syfo-bridge-mcp`, plus this README.
+
+| Platform | Archive |
+| --- | --- |
+| Linux x86-64 | `syfo-bridge_<version>_linux_amd64.tar.gz` |
+| Linux ARM64 | `syfo-bridge_<version>_linux_arm64.tar.gz` |
+| macOS Intel | `syfo-bridge_<version>_darwin_amd64.tar.gz` |
+| macOS Apple silicon | `syfo-bridge_<version>_darwin_arm64.tar.gz` |
+| Windows x86-64 | `syfo-bridge_<version>_windows_amd64.zip` |
+| Windows ARM64 | `syfo-bridge_<version>_windows_arm64.zip` |
+
+Replace `<version>` with the release tag, such as `v1.2.3`. Extract the archive, then put the two executables somewhere on your `PATH`. On Linux and macOS, for example:
+
+```bash
+tar -xzf syfo-bridge_<version>_<os>_<arch>.tar.gz
+mkdir -p ~/.local/bin
+install -m 755 syfo-bridge_<version>_<os>_<arch>/syfo-bridge ~/.local/bin/
+install -m 755 syfo-bridge_<version>_<os>_<arch>/syfo-bridge-mcp ~/.local/bin/
+```
+
+To upgrade, download and extract a newer release, then replace the existing executables with these files. Your login session is stored separately in `~/.config/syfo-bridge/`.
+
+Each release includes `checksums.txt` with SHA256 checksums for the archives. On macOS or Linux, compare a downloaded archive with its entry using:
+
+```bash
+shasum -a 256 syfo-bridge_<version>_<os>_<arch>.tar.gz
+```
+
+On Linux, `sha256sum` can be used instead of `shasum -a 256`.
+
+### Build from source
 
 Requires Go 1.19+ (uses only the Go standard library; zero third-party dependencies).
 
@@ -21,6 +55,19 @@ Or build directly with `go build`:
 go build -o ~/.local/bin/syfo-bridge ./cmd/syfo-bridge
 go build -o ~/.local/bin/syfo-bridge-mcp ./cmd/syfo-bridge-mcp
 ```
+
+## Releases
+
+Pushing a version tag starts the GitHub Actions release workflow. It runs `go vet ./...` and `go test -v -race ./...`, then builds archives for Linux, macOS, and Windows on amd64 and arm64. If those steps succeed, GitHub Releases receives the six archives and `checksums.txt`.
+
+To publish a release, push a tag from the commit you want to release:
+
+```bash
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+The tag name becomes the release name and is included in the archive filenames.
 
 ## Testing
 
