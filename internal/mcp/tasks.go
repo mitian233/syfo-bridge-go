@@ -175,16 +175,9 @@ func createTask(ctx context.Context, c *client.SyfoClient, args map[string]any) 
 	if err != nil {
 		return nil, err
 	}
-	attachmentIDs, err := optStringSlice(args, "attachmentIds")
+	attachmentIDs, err := attachmentIDsFromArgs(args)
 	if err != nil {
 		return nil, err
-	}
-	for i, id := range attachmentIDs {
-		id, err := reqUUID(map[string]any{"attachmentId": id}, "attachmentId")
-		if err != nil {
-			return nil, err
-		}
-		attachmentIDs[i] = strings.TrimSpace(id)
 	}
 	var artifacts []any
 	if raw := args["artifactReferences"]; raw != nil {

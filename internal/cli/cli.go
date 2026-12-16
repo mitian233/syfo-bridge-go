@@ -36,11 +36,12 @@ Usage:
   syfo-bridge members [--channel <target>] [--server <slug>] [--agents | --humans] [--query <q>] [--json]
 
   syfo-bridge read <target> [--limit 20] [--before-seq N] [--after-seq N] [--server <slug>] [--json]
-  syfo-bridge send <target> [text] [--file <path|->] [--mention <name>...] [--reply-to <msgId>] [--send-key <key>] [--wait-reply <sec>] [--wait-sender <name>] [--server <slug>] [--json]
-  syfo-bridge dm <agentOrUser> [text] [--limit 20] [--send-key <key>] [--wait-sender <name>] [--wait-reply <sec>] [--server <slug>] [--json]
+  syfo-bridge send <target> [text] [--attachment-ids <id,...>] [--file <path|->] [--mention <name>...] [--reply-to <msgId>] [--send-key <key>] [--wait-reply <sec>] [--wait-sender <name>] [--server <slug>] [--json]
+  syfo-bridge dm <agentOrUser> [text] [--attachment-ids <id,...>] [--limit 20] [--send-key <key>] [--wait-sender <name>] [--wait-reply <sec>] [--server <slug>] [--json]
   syfo-bridge search <query> [--channel <target>] [--limit 20] [--offset N] [--server <slug>] [--json]
   syfo-bridge watch [--target <target> | --channel <target>] [--server <slug>] [--json]
   syfo-bridge attachment <attachmentId> [--out <path>] [--overwrite] [--json]
+  syfo-bridge upload <channel> <path> [--server <slug>] [--json]
 
   syfo-bridge task list [--channel <target>] [--status <status,...>] [--scope mine|all] [--assignee <filter>] [--assignee-id <id>] [--query <q>] [--limit N] [--cursor <cursor>]
   syfo-bridge task get <taskId>
@@ -86,11 +87,12 @@ var (
 		"threads":            {"server", "limit", "cursor"},
 		"members":            {"server", "channel", "agents", "humans", "query"},
 		"read":               {"server", "limit", "before-seq", "after-seq"},
-		"send":               {"server", "file", "mention", "reply-to", "send-key", "wait-reply", "wait-sender"},
-		"dm":                 {"server", "limit", "send-key", "wait-reply", "wait-sender"},
+		"send":               {"server", "file", "mention", "reply-to", "send-key", "wait-reply", "wait-sender", "attachment-ids"},
+		"dm":                 {"server", "limit", "send-key", "wait-reply", "wait-sender", "attachment-ids"},
 		"search":             {"server", "channel", "limit", "offset"},
 		"watch":              {"server", "target", "channel"},
 		"attachment":         {"out", "overwrite"},
+		"upload":             {"server"},
 		"task list":          {"server", "channel", "status", "scope", "assignee", "assignee-id", "query", "limit", "cursor"},
 		"task get":           {"server"},
 		"task create":        {"server", "message-id", "mention", "attachment-ids", "artifact-references"},
@@ -803,7 +805,23 @@ func runInner(ctx context.Context, argv []string, ioStreams IO) (int, error) {
 	serverSlug := flags.strings["server"]
 	asJSON := flags.bools["json"]
 
+	var attachments []string
+	if cmd == "send" || cmd == "dm" {
+		attachments, err = parseAttachmentIDs(flags.strings["attachment-ids"])
+		if err != nil {
+			return 1, err
+		}
+	}
 	switch cmd {
+	case "upload":
+		if len(flags.positionals) != 3 {
+			return 1, errors.New("Usage: syfo-bridge upload <channel> <path>")
+		}
+		result, err := service.UploadAttachment(ctx, c, serverSlug, flags.positionals[1], flags.positionals[2])
+		if err != nil {
+			return 1, err
+		}
+		return 0, emitJSON(ioStreams.Stdout, result)
 	case "task":
 		return handleTask(ctx, c, flags, ioStreams)
 	case "servers":
@@ -1027,6 +1045,7 @@ func runInner(ctx context.Context, argv []string, ioStreams IO) (int, error) {
 			waitReply = int(v)
 		}
 		res, err := service.SendToTarget(ctx, api, service.SendOptions{
+			AttachmentIDs:    attachments,
 			ServerSlug:       serverSlug,
 			Target:           flags.positionals[1],
 			Text:             text,
@@ -1059,6 +1078,9 @@ func runInner(ctx context.Context, argv []string, ioStreams IO) (int, error) {
 		}
 		text = strings.TrimRight(text, " \t\r\n")
 		if text == "" {
+			if len(attachments) > 0 {
+				return 1, errors.New("Message body is empty")
+			}
 			limit := 20
 			if v, ok := flags.ints["limit"]; ok {
 				limit = int(v)
@@ -1082,6 +1104,7 @@ func runInner(ctx context.Context, argv []string, ioStreams IO) (int, error) {
 			waitReply = int(v)
 		}
 		res, err := service.SendToTarget(ctx, api, service.SendOptions{
+			AttachmentIDs:    attachments,
 			ServerSlug:       serverSlug,
 			Target:           dmTarget,
 			Text:             text,
