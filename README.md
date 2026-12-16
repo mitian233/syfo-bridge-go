@@ -149,10 +149,54 @@ syfo-bridge task remove-marker "$task_id"
 
 ## MCP Registration
 
+### agy
+
 ```bash
 agy mcp add syfo-bridge --command syfo-bridge-mcp
 # Or with a custom config directory:
 syfo-bridge-mcp --config-dir /path/to/config-dir
+```
+
+### Claude Code
+
+```bash
+claude mcp add --transport stdio syfo-bridge -- syfo-bridge-mcp
+```
+
+### Codex CLI
+
+```bash
+codex mcp add syfo-bridge -- syfo-bridge-mcp
+```
+
+### Gemini CLI
+
+Add this entry to `~/.gemini/settings.json`:
+
+```json
+{
+  "mcpServers": {
+    "syfo-bridge": {
+      "command": "syfo-bridge-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+### Cursor
+
+Add this entry to `~/.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "syfo-bridge": {
+      "command": "syfo-bridge-mcp",
+      "args": []
+    }
+  }
+}
 ```
 
 Set `SYFO_SERVER` in the MCP server environment (or pass `server` per tool call) to choose the workspace, and pass `--config-dir <dir>` (or set `SYFO_BRIDGE_CONFIG_DIR`) to customize where `session.json` is stored.
