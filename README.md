@@ -97,3 +97,11 @@ Available MCP tools:
 - `syfo_search_messages`
 - `syfo_mark_read`
 - `syfo_download_attachment`
+- `syfo_list_tasks` — list workspace or channel tasks with optional filters and pagination
+- `syfo_get_task` — read task details by task UUID
+- `syfo_create_task` — create a task in a channel or convert an existing message
+- `syfo_update_task` — update status, next action, resume trigger, or reviewer
+- `syfo_assign_task` — set the assignee by name, handle, or `{"type":"agent","id":"…"}` (use `"user"` for a person), or pass `null` to clear it
+- `syfo_remove_task_marker` — remove a task marker by task UUID and keep the original message
+
+Use the `id` returned by `syfo_list_tasks` or `syfo_create_task` as `taskId`. Assigning a newly created task is a separate call. Pass `null` for `nextAction`, `resumeTrigger`, or `reviewerPrincipalId` to clear that field. If a combined update saves the details but fails to set the status, the result includes `partialSuccess: true`, the last saved task, and the status error.
