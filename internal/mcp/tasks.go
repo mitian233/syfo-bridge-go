@@ -11,18 +11,8 @@ import (
 	"github.com/mitian233/syfo-bridge-go/internal/service"
 )
 
-var taskStatuses = []string{"todo", "in_progress", "in_review", "done", "closed"}
-
-func validTaskStatus(status string) bool {
-	for _, allowed := range taskStatuses {
-		if status == allowed {
-			return true
-		}
-	}
-	return false
-}
-
 func taskTools(readOnly map[string]any) []toolDefinition {
+	taskStatuses := service.TaskStatuses()
 	text := map[string]any{"type": "string"}
 	uuid := map[string]any{"type": "string", "format": "uuid"}
 	nullableText := map[string]any{"type": []string{"string", "null"}}
@@ -109,7 +99,7 @@ func listTasks(ctx context.Context, c *client.SyfoClient, args map[string]any) (
 		return nil, err
 	}
 	for _, status := range statuses {
-		if !validTaskStatus(status) {
+		if !service.ValidTaskStatus(status) {
 			return nil, fmt.Errorf("Invalid task status %q", status)
 		}
 		query.Add("status", status)
@@ -221,7 +211,7 @@ func updateTask(ctx context.Context, c *client.SyfoClient, args map[string]any) 
 	if err != nil {
 		return nil, err
 	}
-	if _, present := args["status"]; present && !validTaskStatus(status) {
+	if _, present := args["status"]; present && !service.ValidTaskStatus(status) {
 		return nil, fmt.Errorf("Invalid task status %q", status)
 	}
 	fields := make(map[string]any, 3)

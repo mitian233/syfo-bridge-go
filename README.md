@@ -75,6 +75,23 @@ syfo-bridge watch --channel '#team-updates'
 syfo-bridge attachment <attachmentId> --out ./downloads --overwrite
 ```
 
+### Tasks
+
+Task commands print JSON and accept `--server <slug>`. Use the task `id` from `task list` or `task create` in subsequent commands.
+
+```bash
+syfo-bridge task list --channel '#team-updates' --status todo,in_progress
+syfo-bridge task get "$task_id"
+syfo-bridge task create '#team-updates' 'Prepare the weekly report'
+syfo-bridge task create --message-id "$message_id"
+syfo-bridge task update "$task_id" --status in_progress --next-action 'Collect this week’s figures'
+syfo-bridge task assign "$task_id" '@张三'
+syfo-bridge task assign "$task_id" --clear
+syfo-bridge task remove-marker "$task_id"
+```
+
+`task remove-marker` keeps the original message. Run `syfo-bridge task --help` for filters, pagination, and options for clearing task details. A partial update prints the saved result and exits with status 1.
+
 ## MCP Registration
 
 ```bash

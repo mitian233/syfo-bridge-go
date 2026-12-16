@@ -848,6 +848,32 @@ func TestCLIBinaryAndMCPBinaryEndToEnd(t *testing.T) {
 		t.Fatalf("search failed: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 
+	for _, tc := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"list", "--channel", "#general", "--status", "todo,in_progress", "--scope", "mine"}, 0, `"nextCursor": "more"`},
+		{[]string{"get", parentUUID}, 0, `"nextAction": null`},
+		{[]string{"create", "#general", "Prepare report"}, 0, parentUUID},
+		{[]string{"create", "--message-id", parentUUID}, 0, parentUUID},
+		{[]string{"update", parentUUID, "--clear-next-action", "--status", "done"}, 1, `"partialSuccess": true`},
+		{[]string{"update", parentUUID, "--status", "in_progress"}, 0, `"status": "in_progress"`},
+		{[]string{"assign", parentUUID, "agent-1", "--type", "agent"}, 0, `"id": "agent-1"`},
+		{[]string{"assign", parentUUID, "--clear"}, 0, `"assignee": null`},
+		{[]string{"remove-marker", parentUUID}, 0, `"removed": true`},
+	} {
+		code, stdout, stderr := runCLI(append([]string{"task"}, tc.args...)...)
+		if code != tc.code || !strings.Contains(stdout, tc.want) {
+			t.Fatalf("task %v: code=%d stdout=%s stderr=%s", tc.args, code, stdout, stderr)
+		}
+	}
+	select {
+	case <-removedTask:
+	default:
+		t.Fatal("CLI did not delete the task marker")
+	}
+
 	// MCP stdio protocol + cancellation test
 	mcpCmd := exec.Command(mcpBin)
 	mcpCmd.Env = env

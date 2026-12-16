@@ -42,6 +42,16 @@ Usage:
   syfo-bridge watch [--target <target> | --channel <target>] [--server <slug>] [--json]
   syfo-bridge attachment <attachmentId> [--out <path>] [--overwrite] [--json]
 
+  syfo-bridge task list [--channel <target>] [--status <status,...>] [--scope mine|all] [--assignee <filter>] [--assignee-id <id>] [--query <q>] [--limit N] [--cursor <cursor>]
+  syfo-bridge task get <taskId>
+  syfo-bridge task create <channel> <title> [--mention <name>...] [--attachment-ids <id,...>] [--artifact-references <json>]
+  syfo-bridge task create --message-id <id>
+  syfo-bridge task update <taskId> [--status <status>] [--next-action <text> | --clear-next-action] [--resume-trigger <text> | --clear-resume-trigger] [--reviewer-principal-id <id> | --clear-reviewer-principal-id]
+  syfo-bridge task assign <taskId> <nameOrId> [--type user|agent]
+  syfo-bridge task assign <taskId> --clear
+  syfo-bridge task remove-marker <taskId>
+  Task commands print JSON and accept --server <slug>.
+
 Global options:
   --config-dir <dir>                  Configuration directory containing session.json
 
@@ -67,31 +77,41 @@ const maxSafeInt = int64(9007199254740991)
 
 var (
 	commandFlags = map[string][]string{
-		"auth status":     {},
-		"auth login":      {"email", "password", "password-stdin", "server"},
-		"auth set-cookie": {"cookie", "server"},
-		"auth logout":     {},
-		"servers":         {},
-		"channels":        {"server", "threads", "unread", "query"},
-		"threads":         {"server", "limit", "cursor"},
-		"members":         {"server", "channel", "agents", "humans", "query"},
-		"read":            {"server", "limit", "before-seq", "after-seq"},
-		"send":            {"server", "file", "mention", "reply-to", "send-key", "wait-reply", "wait-sender"},
-		"dm":              {"server", "limit", "send-key", "wait-reply", "wait-sender"},
-		"search":          {"server", "channel", "limit", "offset"},
-		"watch":           {"server", "target", "channel"},
-		"attachment":      {"out", "overwrite"},
+		"auth status":        {},
+		"auth login":         {"email", "password", "password-stdin", "server"},
+		"auth set-cookie":    {"cookie", "server"},
+		"auth logout":        {},
+		"servers":            {},
+		"channels":           {"server", "threads", "unread", "query"},
+		"threads":            {"server", "limit", "cursor"},
+		"members":            {"server", "channel", "agents", "humans", "query"},
+		"read":               {"server", "limit", "before-seq", "after-seq"},
+		"send":               {"server", "file", "mention", "reply-to", "send-key", "wait-reply", "wait-sender"},
+		"dm":                 {"server", "limit", "send-key", "wait-reply", "wait-sender"},
+		"search":             {"server", "channel", "limit", "offset"},
+		"watch":              {"server", "target", "channel"},
+		"attachment":         {"out", "overwrite"},
+		"task list":          {"server", "channel", "status", "scope", "assignee", "assignee-id", "query", "limit", "cursor"},
+		"task get":           {"server"},
+		"task create":        {"server", "message-id", "mention", "attachment-ids", "artifact-references"},
+		"task update":        {"server", "status", "next-action", "resume-trigger", "reviewer-principal-id", "clear-next-action", "clear-resume-trigger", "clear-reviewer-principal-id"},
+		"task assign":        {"server", "type", "clear"},
+		"task remove-marker": {"server"},
 	}
 
 	boolFlags = map[string]bool{
-		"json":           true,
-		"help":           true,
-		"threads":        true,
-		"unread":         true,
-		"agents":         true,
-		"humans":         true,
-		"password-stdin": true,
-		"overwrite":      true,
+		"json":                        true,
+		"help":                        true,
+		"threads":                     true,
+		"unread":                      true,
+		"agents":                      true,
+		"humans":                      true,
+		"password-stdin":              true,
+		"overwrite":                   true,
+		"clear":                       true,
+		"clear-next-action":           true,
+		"clear-resume-trigger":        true,
+		"clear-reviewer-principal-id": true,
 	}
 
 	numericFlags = map[string][2]int64{
@@ -214,8 +234,8 @@ func parseArgs(argv []string) (*parsedArgs, error) {
 		sub = out.positionals[1]
 	}
 	command := cmd
-	if cmd == "auth" && sub != "" {
-		command = "auth " + sub
+	if (cmd == "auth" || cmd == "task") && sub != "" {
+		command = cmd + " " + sub
 	}
 	allowed, knownCmd := commandFlags[command]
 	if !out.bools["help"] && command != "" && !knownCmd {
@@ -784,6 +804,8 @@ func runInner(ctx context.Context, argv []string, ioStreams IO) (int, error) {
 	asJSON := flags.bools["json"]
 
 	switch cmd {
+	case "task":
+		return handleTask(ctx, c, flags, ioStreams)
 	case "servers":
 		data, err := c.ListServers(ctx)
 		if err != nil {
