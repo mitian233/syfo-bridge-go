@@ -34,6 +34,7 @@ type Result struct {
 	ReleaseURL      string `json:"releaseUrl,omitempty"`
 	AssetName       string `json:"assetName,omitempty"`
 	AssetURL        string `json:"assetUrl,omitempty"`
+	ChecksumsURL    string `json:"checksumsUrl,omitempty"`
 	PublishedAt     string `json:"publishedAt,omitempty"`
 	CheckedAt       string `json:"checkedAt"`
 	Cached          bool   `json:"cached,omitempty"`
@@ -176,6 +177,12 @@ func Check(ctx context.Context, opts CheckOptions) (*Result, error) {
 		res.AssetName = name
 		res.AssetURL = dlURL
 	}
+	for _, asset := range rel.Assets {
+		if asset.Name == "checksums.txt" {
+			res.ChecksumsURL = asset.BrowserDownloadURL
+			break
+		}
+	}
 
 	if opts.CachePath != "" {
 		_ = saveCache(opts.CachePath, res)
@@ -185,7 +192,7 @@ func Check(ctx context.Context, opts CheckOptions) (*Result, error) {
 
 // CheckPassive performs a cached, best-effort update check that never fails the caller.
 func CheckPassive(ctx context.Context, sessionPath string) *Result {
-	if Disabled() {
+	if !IsAutoUpdateEnabled(ConfigPathForSession(sessionPath)) {
 		return nil
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, PassiveTimeout)
@@ -210,7 +217,7 @@ func FormatNotice(res *Result) string {
 	if res.ReleaseURL != "" {
 		msg += " (" + res.ReleaseURL + ")"
 	}
-	msg += " — run `syfo-bridge update check` for details."
+	msg += " — run `syfo-bridge update` to upgrade."
 	return msg
 }
 

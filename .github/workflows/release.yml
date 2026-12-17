@@ -88,6 +88,7 @@ jobs:
             ./cmd/syfo-bridge-mcp
 
           cp README.md "${STAGE_DIR}/"
+          if [ -d skills ]; then cp -R skills "${STAGE_DIR}/skills"; fi
 
           mkdir -p release-assets
           if [ "${{ matrix.archive }}" = "zip" ]; then
@@ -130,7 +131,7 @@ jobs:
           ## Downloads
 
           Choose your operating system and CPU architecture. Each archive
-          contains both executables and a copy of the README.
+          contains both executables, skills/, and README.md.
 
           - [Linux x86-64 (amd64)](${A}/${P}_linux_amd64.tar.gz)
           - [Linux ARM64](${A}/${P}_linux_arm64.tar.gz)

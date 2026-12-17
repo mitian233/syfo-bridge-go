@@ -26,13 +26,84 @@ func handleUpdate(ctx context.Context, flags *parsedArgs, ioStreams IO) (int, er
 	if len(flags.positionals) > 1 {
 		sub = flags.positionals[1]
 	}
-	if sub != "" && sub != "check" {
+	if sub != "" && sub != "check" && sub != "enable" && sub != "disable" && sub != "status" {
 		return 1, fmt.Errorf("Unknown update subcommand: %s", sub)
 	}
-	res, err := update.Check(ctx, update.CheckOptions{
-		CachePath: update.CachePathForSession(resolveSessionPath(flags)),
-		UseCache:  false,
-	})
+	sessionPath := resolveSessionPath(flags)
+	configPath := update.ConfigPathForSession(sessionPath)
+	if sub == "enable" || sub == "disable" {
+		enabled := sub == "enable"
+		st, err := update.SetAutoUpdate(configPath, enabled)
+		if err != nil {
+			return 1, err
+		}
+		if flags.bools["json"] {
+			return 0, emitJSON(ioStreams.Stdout, st)
+		}
+		if enabled {
+			fmt.Fprintf(ioStreams.Stdout, "Auto-update checks enabled (saved to %s).\n", st.ConfigPath)
+			if st.EnvDisabled {
+				fmt.Fprintln(ioStreams.Stdout, "Note: SYFO_BRIDGE_NO_UPDATE_CHECK is currently set, so passive checks remain disabled in this environment.")
+			}
+		} else {
+			fmt.Fprintf(ioStreams.Stdout, "Auto-update checks disabled (saved to %s).\n", st.ConfigPath)
+		}
+		return 0, nil
+	}
+	if sub == "status" {
+		st, err := update.GetAutoUpdateStatus(configPath)
+		if err != nil {
+			return 1, err
+		}
+		if flags.bools["json"] {
+			return 0, emitJSON(ioStreams.Stdout, st)
+		}
+		state := "enabled"
+		if !st.AutoUpdate {
+			state = "disabled"
+		}
+		effective := "enabled"
+		if !st.Effective {
+			effective = "disabled"
+		}
+		fmt.Fprintf(ioStreams.Stdout, "Auto-update (config):    %s\n", state)
+		fmt.Fprintf(ioStreams.Stdout, "Auto-update (effective): %s\n", effective)
+		if st.EnvDisabled {
+			fmt.Fprintln(ioStreams.Stdout, "Env override:            SYFO_BRIDGE_NO_UPDATE_CHECK is set")
+		}
+		if st.ConfigPath != "" {
+			fmt.Fprintf(ioStreams.Stdout, "Config file:             %s\n", st.ConfigPath)
+		}
+		return 0, nil
+	}
+	check := update.CheckOptions{CachePath: update.CachePathForSession(sessionPath)}
+	if sub == "" {
+		result, err := update.Apply(ctx, update.ApplyOptions{
+			CheckOptions: check,
+			Force:        flags.bools["force"],
+			BinDir:       os.Getenv("SYFO_BRIDGE_BIN_DIR"),
+			SkillsDir:    os.Getenv("SYFO_BRIDGE_SKILLS_DIR"),
+		})
+		if err != nil {
+			return 1, err
+		}
+		if flags.bools["json"] {
+			return 0, emitJSON(ioStreams.Stdout, result)
+		}
+		if !result.Updated {
+			fmt.Fprintf(ioStreams.Stdout, "No update available (current %s, latest %s).\n", version.Display(result.CurrentVersion), version.Display(result.LatestVersion))
+			return 0, nil
+		}
+		fmt.Fprintf(ioStreams.Stdout, "Updated syfo-bridge and syfo-bridge-mcp: %s -> %s in %s\n", version.Display(result.CurrentVersion), version.Display(result.LatestVersion), result.BinDir)
+		if !result.ChecksumVerified {
+			fmt.Fprintln(ioStreams.Stderr, "Warning: release had no checksums.txt. SHA256 was not verified.")
+		}
+		for _, skill := range result.Skills {
+			fmt.Fprintf(ioStreams.Stdout, "Skill %s: %s\n", skill.Name, skill.Status)
+		}
+		return 0, nil
+	}
+	res, err := update.Check(ctx, check)
 	if err != nil {
 		return 1, err
 	}
@@ -65,7 +136,7 @@ func shouldPassiveUpdateCheck(cmd, sub string, flags *parsedArgs, ioStreams IO) 
 	if cmd == "subagent" && (sub == "watch" || flags.bools["watch"]) {
 		return false
 	}
-	if update.Disabled() {
+	if !update.IsAutoUpdateEnabled(update.ConfigPathForSession(resolveSessionPath(flags))) {
 		return false
 	}
 	stderrFile, ok := ioStreams.Stderr.(*os.File)

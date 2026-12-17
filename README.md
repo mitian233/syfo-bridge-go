@@ -6,7 +6,7 @@ Zero-dependency Go rewrite of [syfo-bridge](https://github.com/mitian233/syfo-br
 
 ### Download a release
 
-Download the archive for your operating system and CPU from [GitHub Releases](https://github.com/mitian233/syfo-bridge-go/releases). Each archive contains both `syfo-bridge` and `syfo-bridge-mcp`, plus this README.
+Download the archive for your operating system and CPU from [GitHub Releases](https://github.com/mitian233/syfo-bridge-go/releases). Each archive contains `syfo-bridge`, `syfo-bridge-mcp`, `skills/`, and this README.
 
 | Platform | Archive |
 | --- | --- |
@@ -121,10 +121,19 @@ syfo-bridge search 'roadmap' --channel '#team-updates'
 syfo-bridge watch --channel '#team-updates'
 syfo-bridge attachment <attachmentId> --out ./downloads --overwrite
 syfo-bridge version
-syfo-bridge update check
+syfo-bridge update check    # Show release metadata without installing anything
+syfo-bridge update          # Install a newer release
+syfo-bridge update --force  # Install the latest release even if current or older
+syfo-bridge update disable  # Persist autoUpdate=false in config.json
+syfo-bridge update enable   # Persist autoUpdate=true in config.json
+syfo-bridge update status   # Show persisted and effective auto-update setting
 ```
 
-Interactive CLI commands also check GitHub Releases passively (cached for 24 hours in `update-check.json` beside `session.json`, skipped in `--json`, `watch`, or non-TTY output). Set `SYFO_BRIDGE_NO_UPDATE_CHECK=1` to disable passive notices.
+All `update` commands accept `--json`. `update check` refreshes the release metadata cache without downloading archives. `update` downloads the archive for your OS and CPU and verifies its SHA256 when the release includes `checksums.txt`. A missing entry or a mismatch stops installation. A release without `checksums.txt` installs without verification (`checksumVerified: false`).
+
+The updater replaces both executables in the directory of the resolved CLI executable. Restart running MCP servers to use the new version. Bundled skill directories replace same-named directories in `~/.agents/skills/`, including any local edits. Symlinks such as those created by `make install-skill` and unrelated skills stay untouched. Older archives without `skills/` update only the executables. Set `SYFO_BRIDGE_BIN_DIR` or `SYFO_BRIDGE_SKILLS_DIR` to override either destination.
+
+Interactive CLI commands also check GitHub Releases passively (cached for 24 hours in `update-check.json` beside `session.json`, skipped in `--json`, `watch`, or non-TTY output). Run `syfo-bridge update disable` to turn off automatic checks persistently in `config.json` (beside `session.json`), or set `SYFO_BRIDGE_NO_UPDATE_CHECK=1` for the current environment.
 
 ### Upload files
 

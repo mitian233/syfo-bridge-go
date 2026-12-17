@@ -43,7 +43,9 @@ Usage:
   syfo-bridge attachment <attachmentId> [--out <path>] [--overwrite] [--json]
   syfo-bridge upload <channel> <path> [--server <slug>] [--json]
   syfo-bridge version [--json]
-  syfo-bridge update [check] [--json]
+  syfo-bridge update [--force] [--json]
+  syfo-bridge update check [--json]
+  syfo-bridge update enable|disable|status [--json]
 
   syfo-bridge task list [--channel <target>] [--status <status,...>] [--scope mine|all] [--assignee <filter>] [--assignee-id <id>] [--query <q>] [--limit N] [--cursor <cursor>]
   syfo-bridge task get <taskId>
@@ -88,7 +90,9 @@ Environment:
   SYFO_BRIDGE_SESSION          Custom path to session.json
   SYFO_BRIDGE_COOKIE           Override session Cookie header directly
   SYFO_BRIDGE_NO_UPDATE_CHECK  Set to 1/true to disable passive update notices
-  SYFO_BRIDGE_UPDATE_REPO      Override GitHub owner/repo for update checks (default mitian233/syfo-bridge-go)
+  SYFO_BRIDGE_UPDATE_REPO      Override GitHub owner/repo for updates (default mitian233/syfo-bridge-go)
+  SYFO_BRIDGE_BIN_DIR          Install updates here (default: directory of the resolved executable)
+  SYFO_BRIDGE_SKILLS_DIR       Install bundled skills here (default: ~/.agents/skills)
 `
 
 const maxSafeInt = int64(9007199254740991)
@@ -111,8 +115,11 @@ var (
 		"attachment":         {"out", "overwrite"},
 		"upload":             {"server"},
 		"version":            {},
-		"update":             {},
+		"update":             {"force"},
 		"update check":       {},
+		"update enable":      {},
+		"update disable":     {},
+		"update status":      {},
 		"task list":          {"server", "channel", "status", "scope", "assignee", "assignee-id", "query", "limit", "cursor"},
 		"task get":           {"server"},
 		"task create":        {"server", "message-id", "mention", "attachment-ids", "artifact-references"},
@@ -127,6 +134,7 @@ var (
 	}
 
 	boolFlags = map[string]bool{
+		"force":                       true,
 		"json":                        true,
 		"help":                        true,
 		"version":                     true,

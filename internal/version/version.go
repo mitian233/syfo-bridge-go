@@ -8,7 +8,7 @@ import (
 
 // Version is the current syfo-bridge version. Build scripts and release CI can
 // override it via -ldflags "-X github.com/mitian233/syfo-bridge-go/internal/version.Version=...".
-var Version = "0.2.2"
+var Version = "0.3.0"
 
 var (
 	semverRe      = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$`)
