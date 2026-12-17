@@ -116,11 +116,15 @@ syfo-bridge send '#team-updates:<parentMsgId>' '@张三 请同步当前进展' -
 # Direct message
 syfo-bridge dm '@张三' '帮我看一下这个分支'
 
-# Search / realtime watch / attachment download
+# Search / realtime watch / attachment download / version & update check
 syfo-bridge search 'roadmap' --channel '#team-updates'
 syfo-bridge watch --channel '#team-updates'
 syfo-bridge attachment <attachmentId> --out ./downloads --overwrite
+syfo-bridge version
+syfo-bridge update check
 ```
+
+Interactive CLI commands also check GitHub Releases passively (cached for 24 hours in `update-check.json` beside `session.json`, skipped in `--json`, `watch`, or non-TTY output). Set `SYFO_BRIDGE_NO_UPDATE_CHECK=1` to disable passive notices.
 
 ### Upload files
 
@@ -146,6 +150,32 @@ syfo-bridge task remove-marker "$task_id"
 ```
 
 `task remove-marker` keeps the original message. Run `syfo-bridge task --help` for filters, pagination, and options for clearing task details. A partial update prints the saved result and exits with status 1.
+
+### Persistent subagents
+
+Run `make install-skill` to link [the local agent skill](skills/syfo-subagent/SKILL.md) into `~/.agents/skills/syfo-subagent`. Keep this checkout available and install the CLI with `make install` or put `bin` on PATH.
+
+```bash
+syfo-bridge subagent start '#team-updates' 'Prepare the report and move it to in_review' --assignee '@张三' --json
+# Alternatively convert an existing message without rewriting it
+syfo-bridge subagent start --message-id "$message_id" --assignee '@张三' --json
+
+# Use task.taskId and lastSeq from start. Run watch as a background job.
+syfo-bridge subagent watch "$task_id" --after-seq "$last_seq"
+syfo-bridge subagent status "$task_id" --after-seq "$last_seq" --limit 20 --json
+
+# Choose one after review
+syfo-bridge subagent approve "$task_id" '确认通过'
+syfo-bridge subagent reopen "$task_id" '反馈意见' --json
+# After reopen, skip the feedback using nextAfterSeq
+syfo-bridge subagent watch "$task_id" --after-seq "$next_after_seq"
+```
+
+`start` and `reopen` accept `--watch` to stay attached, `--assignee-type agent|user` with an ID, repeated `--mention`, `--attachment-ids`, `--next-action` and `--resume-trigger`. New anchors and feedback automatically mention the assignee unless `--no-auto-mention` is set. Conversion uses the existing message, so mention-only agents need a mention in that message. All commands accept `--server` and `--json`.
+
+Watch streams replies over WebSocket and catches up over HTTP every four seconds. It recognizes a claim by `in_progress`, `claimedAt`, a trigger status or a reply from the assignee. The process exits **0** after collecting the final transcript at `in_review`, `done` or `closed`. Use `--trigger-status in_review,done` to exclude closure. A runtime with background job notifications can wake the local agent on exit without repeated model calls. With `--json`, live lines go to stderr and stdout contains only the final JSON object.
+
+`--poll-interval`, `--claim-timeout` and `--timeout` use seconds. Both timeouts are disabled by default. Exit **2** reports `claim_timeout` or `timeout`. Resume with `--after-seq` set to `nextAfterSeq`. Exit **1** indicates an error. An interrupted watch leaves the remote task unchanged.
 
 ## MCP Registration
 
@@ -213,6 +243,7 @@ Available MCP tools:
 - `syfo_search_messages`
 - `syfo_mark_read`
 - `syfo_download_attachment`
+- `syfo_check_update` — check GitHub Releases for a newer version of `syfo-bridge`
 - `syfo_upload_attachment` — pass `channel`, `path` on the MCP host and optionally `server`. Use the returned `attachment.id` in the `attachmentIds` array of `syfo_send_message` or `syfo_create_task` in the same channel.
 - `syfo_list_tasks` — list workspace or channel tasks with optional filters and pagination
 - `syfo_get_task` — read task details by task UUID
@@ -220,5 +251,13 @@ Available MCP tools:
 - `syfo_update_task` — update status, next action, resume trigger, or reviewer
 - `syfo_assign_task` — set the assignee by name, handle, or `{"type":"agent","id":"…"}` (use `"user"` for a person), or pass `null` to clear it
 - `syfo_remove_task_marker` — remove a task marker by task UUID and keep the original message
+
+The five subagent tools combine these operations and accept the same workspace `server` argument.
+
+- `syfo_subagent_start` creates and assigns using `channel` and `title` or converts `messageId`. Supply `assignee` by name or object.
+- `syfo_subagent_status` reads `taskId` and replies after `afterSeq`, with optional `limit`.
+- `syfo_subagent_wait` waits for `triggerStatuses` with `timeoutSeconds` (1–300, default 120), `pollIntervalSeconds` (1–60, default 4) and optional `claimTimeoutSeconds` (1–300). Supports `notifications/cancelled`.
+- `syfo_subagent_approve` optionally sends `message` and marks `taskId` done.
+- `syfo_subagent_reopen` posts `feedback` on `taskId` and returns `nextAfterSeq`. Override `assignee` if needed. Both start and reopen accept `autoMention: false`.
 
 Use the `id` returned by `syfo_list_tasks` or `syfo_create_task` as `taskId`. Assigning a newly created task is a separate call. Pass `null` for `nextAction`, `resumeTrigger`, or `reviewerPrincipalId` to clear that field. If a combined update saves the details but fails to set the status, the result includes `partialSuccess: true`, the last saved task, and the status error.

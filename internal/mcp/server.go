@@ -17,13 +17,19 @@ import (
 	"github.com/mitian233/syfo-bridge-go/internal/service"
 	"github.com/mitian233/syfo-bridge-go/internal/session"
 	"github.com/mitian233/syfo-bridge-go/internal/targets"
+	"github.com/mitian233/syfo-bridge-go/internal/update"
+	"github.com/mitian233/syfo-bridge-go/internal/version"
 )
 
 const (
-	ServerName    = "syfo-bridge"
-	ServerVersion = "0.1.0"
-	maxSafeInt    = int64(9007199254740991)
+	ServerName = "syfo-bridge"
+	maxSafeInt = int64(9007199254740991)
 )
+
+// ServerVersion returns the active syfo-bridge version string.
+func ServerVersion() string {
+	return version.Current()
+}
 
 type rpcRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -664,7 +670,29 @@ func buildTools() []toolDefinition {
 				})
 			},
 		},
-	}, taskTools(readOnly)...)
+		{
+			Name:        "syfo_check_update",
+			Description: "Check whether a newer GitHub release of syfo-bridge is available.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"useCache": map[string]any{"type": "boolean", "description": "Use cached check result if fresh (default false)"},
+				},
+				"additionalProperties": false,
+			},
+			Annotations: readOnly,
+			Handler: func(ctx context.Context, c *client.SyfoClient, args map[string]any) (any, error) {
+				useCache, _, err := optBool(args, "useCache")
+				if err != nil {
+					return nil, err
+				}
+				return update.Check(ctx, update.CheckOptions{
+					CachePath: update.CachePathForSession(c.SessionPath),
+					UseCache:  useCache,
+				})
+			},
+		},
+	}, append(taskTools(readOnly), subagentTools(readOnly)...)...)
 }
 
 // ServerOptions configures the Syfo MCP server.
@@ -772,7 +800,7 @@ func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) er
 					},
 					"serverInfo": map[string]any{
 						"name":    ServerName,
-						"version": ServerVersion,
+						"version": ServerVersion(),
 					},
 				},
 			})

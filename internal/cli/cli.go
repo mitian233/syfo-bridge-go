@@ -42,6 +42,8 @@ Usage:
   syfo-bridge watch [--target <target> | --channel <target>] [--server <slug>] [--json]
   syfo-bridge attachment <attachmentId> [--out <path>] [--overwrite] [--json]
   syfo-bridge upload <channel> <path> [--server <slug>] [--json]
+  syfo-bridge version [--json]
+  syfo-bridge update [check] [--json]
 
   syfo-bridge task list [--channel <target>] [--status <status,...>] [--scope mine|all] [--assignee <filter>] [--assignee-id <id>] [--query <q>] [--limit N] [--cursor <cursor>]
   syfo-bridge task get <taskId>
@@ -53,8 +55,21 @@ Usage:
   syfo-bridge task remove-marker <taskId>
   Task commands print JSON and accept --server <slug>.
 
+  syfo-bridge subagent start <channel> <title> --assignee <nameOrId> [options]
+  syfo-bridge subagent start --message-id <uuid> --assignee <nameOrId> [options]
+  syfo-bridge subagent watch <taskId> [--after-seq N] [watch options]
+  syfo-bridge subagent status <taskId> [--after-seq N] [--limit N]
+  syfo-bridge subagent approve <taskId> [message] [--mention <name>...] [--attachment-ids <id,...>]
+  syfo-bridge subagent reopen <taskId> <feedback> [options]
+  Start and reopen options: --assignee-type agent|user --mention <name>... --attachment-ids <id,...>
+    --next-action <text> --resume-trigger <text> --no-auto-mention --watch
+  Start also accepts --artifact-references <json> and --reviewer-principal-id <id>.
+  Watch options: --trigger-status <status,...> --poll-interval <sec> --claim-timeout <sec> --timeout <sec>
+  All subagent commands accept --server <slug> and --json. Watch exits 0 on trigger, 2 on timeout.
+
 Global options:
   --config-dir <dir>                  Configuration directory containing session.json
+  --version, -v                       Print syfo-bridge version and exit
 
 Use -- to end options. --password-stdin requires --email.
 
@@ -66,12 +81,14 @@ Targets:
   dm:@name                            Direct message with agent or human
 
 Environment:
-  SYFO_BASE_URL          Default https://app.syfo.ai
-  SYFO_WS_URL            Default wss://gateway.syfo.ai
-  SYFO_SERVER            Override the default workspace slug
-  SYFO_BRIDGE_CONFIG_DIR Custom configuration directory (default ~/.config/syfo-bridge)
-  SYFO_BRIDGE_SESSION    Custom path to session.json
-  SYFO_BRIDGE_COOKIE     Override session Cookie header directly
+  SYFO_BASE_URL                Default https://app.syfo.ai
+  SYFO_WS_URL                  Default wss://gateway.syfo.ai
+  SYFO_SERVER                  Override the default workspace slug
+  SYFO_BRIDGE_CONFIG_DIR       Custom configuration directory (default ~/.config/syfo-bridge)
+  SYFO_BRIDGE_SESSION          Custom path to session.json
+  SYFO_BRIDGE_COOKIE           Override session Cookie header directly
+  SYFO_BRIDGE_NO_UPDATE_CHECK  Set to 1/true to disable passive update notices
+  SYFO_BRIDGE_UPDATE_REPO      Override GitHub owner/repo for update checks (default mitian233/syfo-bridge-go)
 `
 
 const maxSafeInt = int64(9007199254740991)
@@ -93,17 +110,26 @@ var (
 		"watch":              {"server", "target", "channel"},
 		"attachment":         {"out", "overwrite"},
 		"upload":             {"server"},
+		"version":            {},
+		"update":             {},
+		"update check":       {},
 		"task list":          {"server", "channel", "status", "scope", "assignee", "assignee-id", "query", "limit", "cursor"},
 		"task get":           {"server"},
 		"task create":        {"server", "message-id", "mention", "attachment-ids", "artifact-references"},
 		"task update":        {"server", "status", "next-action", "resume-trigger", "reviewer-principal-id", "clear-next-action", "clear-resume-trigger", "clear-reviewer-principal-id"},
 		"task assign":        {"server", "type", "clear"},
 		"task remove-marker": {"server"},
+		"subagent start":     {"server", "message-id", "assignee", "assignee-type", "mention", "attachment-ids", "artifact-references", "next-action", "resume-trigger", "reviewer-principal-id", "no-auto-mention", "watch", "trigger-status", "poll-interval", "claim-timeout", "timeout"},
+		"subagent reopen":    {"server", "assignee", "assignee-type", "mention", "attachment-ids", "next-action", "resume-trigger", "no-auto-mention", "watch", "trigger-status", "poll-interval", "claim-timeout", "timeout"},
+		"subagent approve":   {"server", "mention", "attachment-ids"},
+		"subagent status":    {"server", "after-seq", "limit"},
+		"subagent watch":     {"server", "after-seq", "trigger-status", "poll-interval", "claim-timeout", "timeout"},
 	}
 
 	boolFlags = map[string]bool{
 		"json":                        true,
 		"help":                        true,
+		"version":                     true,
 		"threads":                     true,
 		"unread":                      true,
 		"agents":                      true,
@@ -114,14 +140,19 @@ var (
 		"clear-next-action":           true,
 		"clear-resume-trigger":        true,
 		"clear-reviewer-principal-id": true,
+		"no-auto-mention":             true,
+		"watch":                       true,
 	}
 
 	numericFlags = map[string][2]int64{
-		"limit":      {1, 100},
-		"wait-reply": {0, 300},
-		"before-seq": {0, maxSafeInt},
-		"after-seq":  {0, maxSafeInt},
-		"offset":     {0, maxSafeInt},
+		"limit":         {1, 100},
+		"wait-reply":    {0, 300},
+		"before-seq":    {0, maxSafeInt},
+		"after-seq":     {0, maxSafeInt},
+		"offset":        {0, maxSafeInt},
+		"poll-interval": {1, 9223372036},
+		"claim-timeout": {0, 9223372036},
+		"timeout":       {0, 9223372036},
 	}
 
 	shortOptRe = regexp.MustCompile(`^-[A-Za-z]`)
@@ -169,6 +200,10 @@ func parseArgs(argv []string) (*parsedArgs, error) {
 		}
 		if arg == "-h" {
 			out.bools["help"] = true
+			continue
+		}
+		if arg == "-v" {
+			out.bools["version"] = true
 			continue
 		}
 		if !strings.HasPrefix(arg, "--") {
@@ -236,11 +271,11 @@ func parseArgs(argv []string) (*parsedArgs, error) {
 		sub = out.positionals[1]
 	}
 	command := cmd
-	if (cmd == "auth" || cmd == "task") && sub != "" {
+	if (cmd == "auth" || cmd == "task" || cmd == "subagent" || cmd == "update") && sub != "" {
 		command = cmd + " " + sub
 	}
 	allowed, knownCmd := commandFlags[command]
-	if !out.bools["help"] && command != "" && !knownCmd {
+	if !out.bools["help"] && !out.bools["version"] && command != "" && !knownCmd {
 		return nil, fmt.Errorf("Unknown command: %s. Run syfo-bridge --help.", command)
 	}
 	allowedSet := make(map[string]bool, len(allowed))
@@ -248,7 +283,7 @@ func parseArgs(argv []string) (*parsedArgs, error) {
 		allowedSet[f] = true
 	}
 	checkFlagAllowed := func(k string) error {
-		if k == "help" || k == "json" || k == "config-dir" {
+		if k == "help" || k == "version" || k == "json" || k == "config-dir" {
 			return nil
 		}
 		if !allowedSet[k] {
@@ -283,14 +318,14 @@ func parseArgs(argv []string) (*parsedArgs, error) {
 
 	maxArgs := -1 // unlimited
 	switch cmd {
-	case "auth":
+	case "auth", "update":
 		maxArgs = 2
-	case "servers", "channels", "members":
+	case "servers", "channels", "members", "version":
 		maxArgs = 1
 	case "read", "threads", "watch", "attachment":
 		maxArgs = 2
 	}
-	if !out.bools["help"] && maxArgs >= 0 && len(out.positionals) > maxArgs {
+	if !out.bools["help"] && !out.bools["version"] && maxArgs >= 0 && len(out.positionals) > maxArgs {
 		return nil, fmt.Errorf("Too many arguments for %s", command)
 	}
 	if out.bools["agents"] && out.bools["humans"] {
@@ -784,19 +819,37 @@ func runInner(ctx context.Context, argv []string, ioStreams IO) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	if flags.bools["version"] {
+		return handleVersion(flags, ioStreams)
+	}
 	if len(flags.positionals) == 0 || flags.bools["help"] {
 		fmt.Fprint(ioStreams.Stdout, helpText)
 		return 0, nil
 	}
 	cmd := flags.positionals[0]
+	sub := ""
+	if len(flags.positionals) > 1 {
+		sub = flags.positionals[1]
+	}
+	if cmd == "version" {
+		return handleVersion(flags, ioStreams)
+	}
+	if cmd == "update" {
+		return handleUpdate(ctx, flags, ioStreams)
+	}
+
+	finishUpdateNotice := startPassiveUpdateCheck(ctx, cmd, sub, flags, ioStreams)
+	defer finishUpdateNotice()
+
 	if cmd == "auth" {
-		sub := ""
-		if len(flags.positionals) > 1 {
-			sub = flags.positionals[1]
-		}
 		return handleAuth(ctx, sub, flags, ioStreams)
 	}
 
+	if cmd == "subagent" {
+		if err := validateSubagentArgs(flags); err != nil {
+			return 1, err
+		}
+	}
 	c, err := client.New(client.Options{SessionPath: resolveSessionPath(flags)})
 	if err != nil {
 		return 1, err
@@ -824,6 +877,8 @@ func runInner(ctx context.Context, argv []string, ioStreams IO) (int, error) {
 		return 0, emitJSON(ioStreams.Stdout, result)
 	case "task":
 		return handleTask(ctx, c, flags, ioStreams)
+	case "subagent":
+		return handleSubagent(ctx, c, flags, ioStreams)
 	case "servers":
 		data, err := c.ListServers(ctx)
 		if err != nil {

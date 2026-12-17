@@ -344,6 +344,26 @@ func fetchMessages(
 	all bool,
 	accept func(map[string]any) bool,
 ) ([]map[string]any, error) {
+	return fetchPages(ctx, api, serverSlug, channelID, parentMessageID, afterSeq, all, accept, nil)
+}
+
+// CatchUpTarget reads both sides of a paginated window and learns the thread
+// channel on the first successful read. The caller owns target exclusively.
+func CatchUpTarget(ctx context.Context, api API, slug string, target *targets.ResolvedTarget, after int64) ([]map[string]any, error) {
+	var channel, parent string
+	if target.ChannelID != nil {
+		channel = *target.ChannelID
+	}
+	if target.ParentMessageID != nil {
+		parent = *target.ParentMessageID
+	}
+	return fetchPages(ctx, api, slug, channel, parent, &after, true, func(m map[string]any) bool {
+		seq, ok := parseSequence(m["seq"])
+		return ok && seq > after && strVal(m, "id") != parent
+	}, target)
+}
+
+func fetchPages(ctx context.Context, api API, serverSlug, channelID, parentMessageID string, afterSeq *int64, all bool, accept func(map[string]any) bool, target *targets.ResolvedTarget) ([]map[string]any, error) {
 	pages := []fetchBounds{{afterSeq: afterSeq, beforeSeq: nil}}
 	var found []map[string]any
 	limit := 20
@@ -379,6 +399,11 @@ func fetchMessages(
 			return nil, err
 		}
 
+		if target != nil && parentMessageID != "" && target.ChannelID == nil {
+			if id := strVal(mapVal(res, "channel"), "id"); id != "" {
+				target.ChannelID = &id
+			}
+		}
 		messages := mapSlice(res, "messages")
 		var matches []map[string]any
 		for _, m := range messages {

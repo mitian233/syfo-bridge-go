@@ -79,11 +79,11 @@ jobs:
           STAGE_DIR="dist/${PKG_NAME}"
           mkdir -p "${STAGE_DIR}"
 
-          go build -trimpath -ldflags="-s -w" \
+          go build -trimpath -ldflags="-s -w -X github.com/mitian233/syfo-bridge-go/internal/version.Version=${TAG}" \
             -o "${STAGE_DIR}/syfo-bridge${{ matrix.ext }}" \
             ./cmd/syfo-bridge
 
-          go build -trimpath -ldflags="-s -w" \
+          go build -trimpath -ldflags="-s -w -X github.com/mitian233/syfo-bridge-go/internal/version.Version=${TAG}" \
             -o "${STAGE_DIR}/syfo-bridge-mcp${{ matrix.ext }}" \
             ./cmd/syfo-bridge-mcp
 
