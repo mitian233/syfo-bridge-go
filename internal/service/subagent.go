@@ -362,6 +362,7 @@ type WatchSubagentOptions struct {
 	AfterSeq                            int64
 	PollInterval, Timeout, ClaimTimeout time.Duration
 	TriggerStatuses                     []string
+	SkipTranscript                      bool // Deliver callbacks and advance the cursor without retaining replies.
 	Dial                                realtime.Dialer
 	OnWSStatus                          func(string, error)
 	OnTaskStatus                        func(prev, next string, snap *SubagentTaskSnapshot)
@@ -461,7 +462,9 @@ func (r *subagentRound) message(m map[string]any) {
 	}
 	r.seen[id] = true
 	msg := FormatMessageSummary(m)
-	r.Messages = append(r.Messages, msg)
+	if !r.opts.SkipTranscript {
+		r.Messages = append(r.Messages, msg)
+	}
 	r.MessageCount++
 	if seq > r.LastSeq {
 		r.LastSeq = seq

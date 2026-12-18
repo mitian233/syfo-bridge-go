@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,6 +24,7 @@ func TestSubagentBinaries(t *testing.T) {
 	const anchor = "2d3ff524-0eee-4491-bd19-acaf37ab1aa8"
 	var mu sync.Mutex
 	status := "in_review"
+	var streamRound bool
 	var sent []string
 	blockTask := false
 	blocked := make(chan struct{}, 1)
@@ -57,7 +59,14 @@ func TestSubagentBinaries(t *testing.T) {
 		case path == "/api/v1/servers/test":
 			fmt.Fprint(w, `{"id":"workspace"}`)
 		case strings.HasSuffix(path, "/get-session"):
-			fmt.Fprint(w, `null`)
+			mu.Lock()
+			stream := streamRound
+			mu.Unlock()
+			if stream {
+				fmt.Fprint(w, `{"user":{"id":"me","name":"Ada"}}`)
+			} else {
+				fmt.Fprint(w, `null`)
+			}
 		case path == "/api/v1/servers/test/channels":
 			fmt.Fprint(w, `{"channels":[{"id":"ch","name":"general"}]}`)
 		case path == "/api/v1/servers/test/agents":
@@ -101,6 +110,18 @@ func TestSubagentBinaries(t *testing.T) {
 			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{"task": v})
 		case path == "/api/v1/servers/test/messages/"+anchor+"/thread":
+			mu.Lock()
+			stream := streamRound
+			mu.Unlock()
+			if stream {
+				fmt.Fprint(w, `{"messages":[
+					{"id":"old","seq":11,"senderType":"agent","senderId":"agent-1","mentions":[{"type":"user","id":"me"}]},
+					{"id":"ask","seq":12,"senderType":"agent","senderId":"agent-1","senderName":"蓝凤凰","content":"选哪个？\nA 或 B","mentions":[{"type":"user","id":"other"},{"type":"user","id":"me"}]},
+					{"id":"plain","seq":13,"senderType":"user","senderId":"other","content":"@Ada","mentions":[{"type":"agent","id":"me"}]},
+					{"id":"self","seq":14,"senderType":"user","senderId":"me","mentions":[{"type":"user","id":"me"}]}
+				]}`)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"channel": map[string]any{"id": "thread-ch", "parentChannelId": "ch"}, "parentMessage": map[string]any{"id": anchor, "channelId": "ch"}, "messages": []any{map[string]any{"id": "reply", "seq": 12, "senderType": "agent", "senderId": "agent-1", "content": "finished"}}})
 		case path == "/api/v1/servers/test/channels/thread-ch/messages" && r.Method == http.MethodPost:
 			var body map[string]any
@@ -176,6 +197,93 @@ func TestSubagentBinaries(t *testing.T) {
 	if watched["triggered"] != true || watched["nextAfterSeq"] != float64(12) {
 		t.Fatalf("watch result: %v", watched)
 	}
+	t.Run("stream", func(t *testing.T) {
+		mu.Lock()
+		streamRound, status = true, "in_progress"
+		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			streamRound, status = false, "in_review"
+			mu.Unlock()
+		}()
+
+		// Only allow the task to finish once the first line has reached the reader.
+		cmd := exec.Command(cli, "subagent", "watch", parentUUID, "--stream", "--after-seq", "11", "--poll-interval", "1", "--timeout", "4")
+		cmd.Env = env
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		pipe, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if cmd.ProcessState == nil {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+			}
+		}()
+		lines := bufio.NewReader(pipe)
+		readEvent := func() map[string]any {
+			t.Helper()
+			line, err := lines.ReadBytes('\n')
+			if err != nil {
+				_ = cmd.Wait()
+				t.Fatalf("missing stream event: %v (%s)", err, stderr.String())
+			}
+			var event map[string]any
+			if err := json.Unmarshal(line, &event); err != nil {
+				t.Fatalf("invalid NDJSON line %q: %v", line, err)
+			}
+			return event
+		}
+		msg := readEvent()
+		if msg["event"] != "message" || msg["taskId"] != parentUUID || msg["seq"] != float64(12) || msg["sender"] != "蓝凤凰" || msg["content"] != "选哪个？\nA 或 B" {
+			t.Fatalf("unexpected message: %v", msg)
+		}
+		mu.Lock()
+		status = "in_review"
+		mu.Unlock()
+		end := readEvent()
+		if end["event"] != "completed" || end["status"] != "in_review" || end["nextAfterSeq"] != float64(14) || end["messages"] != nil {
+			t.Fatalf("unexpected final event: %v", end)
+		}
+		if _, err := lines.ReadByte(); err != io.EOF {
+			t.Fatal("unexpected output after completion")
+		}
+		if err := cmd.Wait(); err != nil || !strings.Contains(stderr.String(), "in_progress") {
+			t.Fatalf("watch: %v %s", err, stderr.String())
+		}
+
+		for _, tc := range []struct {
+			mode string
+			ids  string
+		}{{"all", "ask,plain"}, {"mentions", "ask"}, {"none", ""}} {
+			cmd := exec.Command(cli, "subagent", "watch", parentUUID, "--stream", "--after-seq", "11", "--notify", tc.mode)
+			cmd.Env = env
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, line := range bytes.Split(bytes.TrimSpace(out), []byte{'\n'}) {
+				var event map[string]any
+				if err := json.Unmarshal(line, &event); err != nil {
+					t.Fatal(err)
+				}
+				if event["event"] == "message" {
+					ids = append(ids, fmt.Sprint(event["messageId"]))
+				} else if event["event"] != "completed" || event["nextAfterSeq"] != float64(14) {
+					t.Fatalf("unexpected event: %v", event)
+				}
+			}
+			if strings.Join(ids, ",") != tc.ids {
+				t.Errorf("%s got %v, want %s", tc.mode, ids, tc.ids)
+			}
+		}
+	})
 	assertTask(run(0, "status", parentUUID, "--json"))
 	assertTask(run(0, "approve", parentUUID, "approved", "--json"))
 	reopened := run(0, "reopen", parentUUID, "please revise", "--json")
@@ -187,10 +295,25 @@ func TestSubagentBinaries(t *testing.T) {
 	if timed["timedOut"] != true || timed["timeoutReason"] != "timeout" {
 		t.Fatalf("timeout result: %v", timed)
 	}
-	for _, args := range [][]string{{"start", "#general", "Delegate work", "--json"}, {"watch", parentUUID, "--after-seq", "-1", "--json"}, {"reopen", parentUUID, "--json"}} {
+	streamTimeout := run(2, "watch", parentUUID, "--stream", "--notify", "none", "--timeout", "1", "--after-seq", "11")
+	if streamTimeout["event"] != "timeout" || streamTimeout["timeoutReason"] != "timeout" || streamTimeout["nextAfterSeq"] != float64(12) {
+		t.Fatalf("stream timeout: %v", streamTimeout)
+	}
+	missingUser := exec.Command(cli, "subagent", "watch", parentUUID, "--stream", "--notify", "all", "--timeout", "1")
+	missingUser.Env = env
+	if out, err := missingUser.Output(); err == nil || len(out) != 0 {
+		t.Fatalf("stream without user identity: %v, stdout=%s", err, out)
+	}
+	for _, args := range [][]string{
+		{"start", "#general", "Delegate work", "--json"}, {"watch", parentUUID, "--after-seq", "-1", "--json"}, {"reopen", parentUUID, "--json"},
+		{"watch", parentUUID, "--stream", "--json"}, {"watch", parentUUID, "--stream", "--notify", "invalid"}, {"watch", parentUUID, "--notify", "all"},
+	} {
+		if args[0] == "watch" {
+			args = append(args, "--timeout", "1")
+		}
 		cmd := exec.Command(cli, append([]string{"subagent"}, args...)...)
 		cmd.Env = env
-		if err := cmd.Run(); err == nil {
+		if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != 1 {
 			t.Errorf("CLI accepted invalid arguments: %v", args)
 		}
 	}

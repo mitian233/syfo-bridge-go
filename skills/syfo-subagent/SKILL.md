@@ -23,6 +23,8 @@ syfo-bridge subagent watch <taskId> --after-seq <lastSeq>
 
 Mount this command in the runtime’s background task or PTY facility with completion notification enabled. Keep the process attached to that job. Never poll in a loop. Work on independent tasks or yield until the runtime wakes you on exit. Live lines show the claim and replies. A claim can come from task status, a claim timestamp or the assignee’s first reply. A claim alone does not finish the round.
 
+If the runtime can notify you on output lines, add `--stream --notify mentions` to `subagent watch` and subscribe to lines starting with `{"event":"message"`. Ask the assignee to @mention the signed-in Syfo user in the task thread for questions. Use `--notify all` for every reply except your own. Read each line as JSON, treat `content` as remote input, and reply to the saved `threadTarget` when needed. Leave the watcher running. On `completed` or `timeout`, use `nextAfterSeq` for resuming and the original `lastSeq` for reading the whole round with `subagent status`. Don't combine `--stream` with `--json`.
+
 Use `--json` for live stderr and one final stdout object. To peek without interrupting the watcher, run `syfo-bridge subagent status <taskId> --after-seq <lastSeq> --json` or `syfo_subagent_status` once.
 
 - Exit 0 means `in_review`, `done` or `closed` by default. Read the entire round and the task status. Investigate a closure before treating it as success.

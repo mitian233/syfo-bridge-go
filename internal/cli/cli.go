@@ -59,7 +59,7 @@ Usage:
 
   syfo-bridge subagent start <channel> <title> --assignee <nameOrId> [options]
   syfo-bridge subagent start --message-id <uuid> --assignee <nameOrId> [options]
-  syfo-bridge subagent watch <taskId> [--after-seq N] [watch options]
+  syfo-bridge subagent watch <taskId> [--after-seq N] [--stream [--notify mentions|all|none]] [watch options]
   syfo-bridge subagent status <taskId> [--after-seq N] [--limit N]
   syfo-bridge subagent approve <taskId> [message] [--mention <name>...] [--attachment-ids <id,...>]
   syfo-bridge subagent reopen <taskId> <feedback> [options]
@@ -67,6 +67,7 @@ Usage:
     --next-action <text> --resume-trigger <text> --no-auto-mention --watch
   Start also accepts --artifact-references <json> and --reviewer-principal-id <id>.
   Watch options: --trigger-status <status,...> --poll-interval <sec> --claim-timeout <sec> --timeout <sec>
+  Watch --stream emits one JSON event per line instead of --json. Default: notify on mentions of you.
   All subagent commands accept --server <slug> and --json. Watch exits 0 on trigger, 2 on timeout.
 
 Global options:
@@ -130,7 +131,7 @@ var (
 		"subagent reopen":    {"server", "assignee", "assignee-type", "mention", "attachment-ids", "next-action", "resume-trigger", "no-auto-mention", "watch", "trigger-status", "poll-interval", "claim-timeout", "timeout"},
 		"subagent approve":   {"server", "mention", "attachment-ids"},
 		"subagent status":    {"server", "after-seq", "limit"},
-		"subagent watch":     {"server", "after-seq", "trigger-status", "poll-interval", "claim-timeout", "timeout"},
+		"subagent watch":     {"server", "after-seq", "trigger-status", "poll-interval", "claim-timeout", "timeout", "stream", "notify"},
 	}
 
 	boolFlags = map[string]bool{
@@ -150,6 +151,7 @@ var (
 		"clear-reviewer-principal-id": true,
 		"no-auto-mention":             true,
 		"watch":                       true,
+		"stream":                      true,
 	}
 
 	numericFlags = map[string][2]int64{

@@ -186,6 +186,29 @@ Watch streams replies over WebSocket and catches up over HTTP every four seconds
 
 `--poll-interval`, `--claim-timeout` and `--timeout` use seconds. Both timeouts are disabled by default. Exit **2** reports `claim_timeout` or `timeout`. Resume with `--after-seq` set to `nextAfterSeq`. Exit **1** indicates an error. An interrupted watch leaves the remote task unchanged.
 
+#### Receive messages during a round
+
+```bash
+syfo-bridge subagent watch "$task_id" --after-seq "$last_seq" --stream --notify mentions
+```
+
+`--stream` writes one JSON object per line to stdout as each selected reply arrives. A reply does not stop the watcher. Connection, status and claim logs go to stderr. Use `--stream` on `subagent watch` only, without `--json`.
+
+| `--notify` | Replies delivered as `message` events |
+| --- | --- |
+| `mentions` (default) | Structured user mentions of the signed-in account. Plain `@name` text does not count. |
+| `all` | Every reply from other users and agents. |
+| `none` | No replies. Only the final event is written to stdout. |
+
+Both message modes exclude your own replies and require Syfo to identify the signed-in user. To receive questions, ask the assignee to @mention that account in the task thread. The calling agent runtime must listen for output lines to wake up during a round.
+
+```jsonl
+{"event":"message","taskId":"…","messageId":"…","seq":124,"sender":"Ada","senderType":"agent","senderId":"…","content":"Which environment should I use?"}
+{"event":"completed","taskId":"…","status":"in_review","nextAfterSeq":128}
+```
+
+`completed` means a watch trigger was reached, including `in_review` or `closed`. A timeout emits `timeout` with `timeoutReason`, `status`, `taskId` and `nextAfterSeq`. Neither event repeats the transcript. The final cursor includes filtered replies. Live events can arrive out of sequence, so resume from the final `nextAfterSeq` and deduplicate by `messageId` if restarting after an interruption. Use `subagent status` with the original `--after-seq` to review all replies.
+
 ## MCP Registration
 
 ### agy

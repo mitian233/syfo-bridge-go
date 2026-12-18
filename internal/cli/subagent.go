@@ -87,6 +87,17 @@ func validateSubagentArgs(flags *parsedArgs) error {
 	if _, err := subagentTriggers(flags); err != nil {
 		return err
 	}
+	if flags.bools["stream"] && flags.bools["json"] {
+		return fmt.Errorf("Use either --stream or --json")
+	}
+	if mode := flags.strings["notify"]; mode != "" {
+		if !flags.bools["stream"] {
+			return fmt.Errorf("--notify requires --stream")
+		}
+		if mode != "mentions" && mode != "all" && mode != "none" {
+			return fmt.Errorf("--notify must be mentions, all or none")
+		}
+	}
 	switch action {
 	case "start":
 		if name == "" && assignee == nil {
@@ -191,20 +202,75 @@ func printSubagentMessage(w io.Writer, msg map[string]any) {
 	fmt.Fprintf(w, "[seq=%s] %s (%s): %s\n", anyStr(msg["seq"], "?"), anyStr(msg["senderName"], "unknown"), anyStr(msg["senderType"], "unknown"), anyStr(msg["content"], ""))
 }
 
+type subagentMessageEvent struct {
+	Event      string `json:"event"`
+	TaskID     string `json:"taskId"`
+	MessageID  string `json:"messageId"`
+	Seq        any    `json:"seq"`
+	Sender     string `json:"sender"`
+	SenderType string `json:"senderType"`
+	SenderID   string `json:"senderId"`
+	Content    string `json:"content"`
+}
+
+type subagentEndEvent struct {
+	Event         string `json:"event"`
+	TaskID        string `json:"taskId"`
+	Status        string `json:"status"`
+	NextAfterSeq  int64  `json:"nextAfterSeq"`
+	TimeoutReason string `json:"timeoutReason,omitempty"`
+}
+
+func notifySubagentMessage(msg map[string]any, mode, selfID string) bool {
+	if mode == "none" || (msg["senderType"] == "user" && msg["senderId"] == selfID) {
+		return false
+	}
+	if mode == "all" {
+		return true
+	}
+	mentions, _ := msg["mentions"].([]any)
+	for _, raw := range mentions {
+		mention, _ := raw.(map[string]any)
+		if mention["type"] == "user" && mention["id"] == selfID {
+			return true
+		}
+	}
+	return false
+}
+
 func watchSubagent(ctx context.Context, c *client.SyfoClient, flags *parsedArgs, streams IO, taskID string, afterSeq int64) (int, error) {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	stream, mode := flags.bools["stream"], flags.strings["notify"]
+	var encoder *json.Encoder
+	var writeErr error
+	var selfID string
+	if stream {
+		encoder = json.NewEncoder(streams.Stdout)
+		if mode != "none" {
+			session, err := c.GetSession(ctx)
+			if err != nil {
+				return 1, err
+			}
+			user, _ := session["user"].(map[string]any)
+			selfID = strField(user, "id")
+			if selfID == "" {
+				return 1, fmt.Errorf("Cannot filter notifications without the signed-in Syfo user ID")
+			}
+		}
+	}
 	progress := streams.Stdout
-	if flags.bools["json"] {
+	if flags.bools["json"] || stream {
 		progress = streams.Stderr
 	}
 	var progressMu sync.Mutex
 	statuses, _ := subagentTriggers(flags)
 	result, err := service.WatchSubagentTask(ctx, c, service.WatchSubagentOptions{
 		ServerSlug: flags.strings["server"], TaskID: taskID, AfterSeq: afterSeq, TriggerStatuses: statuses,
-		PollInterval: time.Duration(flags.ints["poll-interval"]) * time.Second,
-		ClaimTimeout: time.Duration(flags.ints["claim-timeout"]) * time.Second,
-		Timeout:      time.Duration(flags.ints["timeout"]) * time.Second,
+		PollInterval:   time.Duration(flags.ints["poll-interval"]) * time.Second,
+		ClaimTimeout:   time.Duration(flags.ints["claim-timeout"]) * time.Second,
+		Timeout:        time.Duration(flags.ints["timeout"]) * time.Second,
+		SkipTranscript: stream,
 		OnWSStatus: func(status string, err error) {
 			progressMu.Lock()
 			defer progressMu.Unlock()
@@ -227,13 +293,41 @@ func watchSubagent(ctx context.Context, c *client.SyfoClient, flags *parsedArgs,
 		OnMessage: func(msg map[string]any) {
 			progressMu.Lock()
 			defer progressMu.Unlock()
-			printSubagentMessage(progress, msg)
+			if !stream {
+				printSubagentMessage(progress, msg)
+				return
+			}
+			if writeErr != nil || !notifySubagentMessage(msg, mode, selfID) {
+				return
+			}
+			writeErr = encoder.Encode(subagentMessageEvent{
+				Event: "message", TaskID: taskID, MessageID: strField(msg, "id"), Seq: msg["seq"],
+				Sender: strField(msg, "senderName"), SenderType: strField(msg, "senderType"),
+				SenderID: strField(msg, "senderId"), Content: strField(msg, "content"),
+			})
+			if writeErr != nil {
+				stop()
+			}
 		},
 	})
+	if writeErr != nil {
+		return 1, writeErr
+	}
 	if err != nil {
 		return 1, err
 	}
-	if flags.bools["json"] {
+	if stream {
+		event := "completed"
+		if result.TimedOut {
+			event = "timeout"
+		}
+		if err := encoder.Encode(subagentEndEvent{
+			Event: event, TaskID: taskID, Status: result.Task.Status,
+			NextAfterSeq: result.NextAfterSeq, TimeoutReason: result.TimeoutReason,
+		}); err != nil {
+			return 1, err
+		}
+	} else if flags.bools["json"] {
 		if err := emitJSON(streams.Stdout, result); err != nil {
 			return 1, err
 		}
