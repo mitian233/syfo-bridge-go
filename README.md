@@ -135,6 +135,14 @@ The updater replaces both executables in the directory of the resolved CLI execu
 
 Interactive CLI commands also check GitHub Releases passively (cached for 24 hours in `update-check.json` beside `session.json`, skipped in `--json`, `watch`, or non-TTY output). Run `syfo-bridge update disable` to turn off automatic checks persistently in `config.json` (beside `session.json`), or set `SYFO_BRIDGE_NO_UPDATE_CHECK=1` for the current environment.
 
+### Recall a message
+
+Use the message UUID from `read` or `send` to recall a sent message in its workspace.
+
+```bash
+syfo-bridge recall "$message_id" --server "$slug" --json
+```
+
 ### Upload files
 
 `syfo-bridge upload '#team-updates' ./report.pdf` uploads one local file without posting a message. Copy `attachment.id` from its JSON output. Use `--attachment-ids` with `send`, `dm`, or `task create` in the same channel. Separate multiple IDs with commas. `send --file` still reads message text.
@@ -271,6 +279,7 @@ Available MCP tools:
 - `syfo_list_members`
 - `syfo_read_messages`
 - `syfo_send_message`
+- `syfo_recall_message` — recall a sent message by `messageId` (UUID), optionally specifying `server`.
 - `syfo_wait_for_reply`
 - `syfo_search_messages`
 - `syfo_mark_read`

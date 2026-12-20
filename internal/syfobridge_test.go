@@ -726,6 +726,12 @@ func TestCLIBinaryAndMCPBinaryEndToEnd(t *testing.T) {
 				}
 				fmt.Fprintf(w, `{"attachment":{"id":%q}}`, parentUUID)
 			}
+		case r.URL.Path == "/api/v1/servers/other/messages/"+parentUUID+"/recall":
+			var body map[string]any
+			if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&body) != nil || body == nil || len(body) != 0 {
+				t.Errorf("unexpected recall request: %s %v", r.Method, body)
+			}
+			fmt.Fprint(w, `{"recalled":true}`)
 		case r.URL.Path == "/put":
 			data, err := io.ReadAll(r.Body)
 			if err != nil || r.Method != "PUT" || string(data) != "hello" || r.ContentLength != 5 || r.Header.Get("Content-Type") != "application/octet-stream" || r.URL.Query().Get("signature") != "private" {
@@ -884,6 +890,14 @@ func TestCLIBinaryAndMCPBinaryEndToEnd(t *testing.T) {
 		t.Fatalf("search failed: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 
+	code, stdout, stderr = runCLI("recall", parentUUID, "--server", "other", "--json")
+	if code != 0 || !strings.Contains(stdout, `"recalled": true`) {
+		t.Fatalf("recall failed: code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	code, _, stderr = runCLI("recall", "42")
+	if code != 1 || !strings.Contains(stderr, "UUID") {
+		t.Fatalf("expected invalid message UUID error, got %d %s", code, stderr)
+	}
 	for _, args := range [][]string{{"upload", "#general", file}, {"send", "#general", "report", "--attachment-ids", parentUUID, "--json"}} {
 		code, out, stderr := runCLI(args...)
 		if code != 0 || !strings.Contains(out, map[string]string{"upload": parentUUID, "send": "sent-file"}[args[0]]) {
@@ -999,6 +1013,7 @@ func TestCLIBinaryAndMCPBinaryEndToEnd(t *testing.T) {
 	}
 	callTask("syfo_upload_attachment", map[string]any{"channel": "#general", "path": file}, parentUUID)
 	callTask("syfo_send_message", map[string]any{"target": "#general", "text": "report", "attachmentIds": []string{parentUUID}}, "sent-file")
+	callTask("syfo_recall_message", map[string]any{"messageId": parentUUID, "server": "other"}, `"recalled": true`)
 	callTask("syfo_list_tasks", map[string]any{"channel": "#general", "status": []string{"todo", "in_progress"}, "scope": "mine"}, `"nextCursor": "more"`, `"assigneeId": null`, `"status": "todo"`)
 	callTask("syfo_get_task", map[string]any{"taskId": parentUUID}, `"nextAction": null`)
 	callTask("syfo_create_task", map[string]any{"channel": "#general", "title": "Prepare report"}, parentUUID)

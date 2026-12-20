@@ -41,6 +41,7 @@ Usage:
   syfo-bridge search <query> [--channel <target>] [--limit 20] [--offset N] [--server <slug>] [--json]
   syfo-bridge watch [--target <target> | --channel <target>] [--server <slug>] [--json]
   syfo-bridge attachment <attachmentId> [--out <path>] [--overwrite] [--json]
+  syfo-bridge recall <messageId> [--server <slug>] [--json]
   syfo-bridge upload <channel> <path> [--server <slug>] [--json]
   syfo-bridge version [--json]
   syfo-bridge update [--force] [--json]
@@ -114,6 +115,7 @@ var (
 		"search":             {"server", "channel", "limit", "offset"},
 		"watch":              {"server", "target", "channel"},
 		"attachment":         {"out", "overwrite"},
+		"recall":             {"server"},
 		"upload":             {"server"},
 		"version":            {},
 		"update":             {"force"},
@@ -132,6 +134,7 @@ var (
 		"subagent approve":   {"server", "mention", "attachment-ids"},
 		"subagent status":    {"server", "after-seq", "limit"},
 		"subagent watch":     {"server", "after-seq", "trigger-status", "poll-interval", "claim-timeout", "timeout", "stream", "notify"},
+		"subagent relay":     {"socket"},
 	}
 
 	boolFlags = map[string]bool{
@@ -876,6 +879,27 @@ func runInner(ctx context.Context, argv []string, ioStreams IO) (int, error) {
 		}
 	}
 	switch cmd {
+	case "recall":
+		if len(flags.positionals) != 2 {
+			return 1, errors.New("Usage: syfo-bridge recall <messageId>")
+		}
+		id := strings.TrimSpace(flags.positionals[1])
+		if !targets.IsUUID(id) {
+			return 1, errors.New("Message ID must be a UUID")
+		}
+		slug, err := c.GetDefaultServer(serverSlug)
+		if err != nil {
+			return 1, err
+		}
+		result, err := c.RecallMessage(ctx, slug, id)
+		if err != nil {
+			return 1, err
+		}
+		if asJSON {
+			return 0, emitJSON(ioStreams.Stdout, result)
+		}
+		fmt.Fprintf(ioStreams.Stdout, "Recalled message %s\n", id)
+		return 0, nil
 	case "upload":
 		if len(flags.positionals) != 3 {
 			return 1, errors.New("Usage: syfo-bridge upload <channel> <path>")

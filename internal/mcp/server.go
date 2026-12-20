@@ -422,6 +422,33 @@ func buildTools() []toolDefinition {
 			},
 		},
 		{
+			Name:        "syfo_recall_message",
+			Description: "Recall a sent Syfo message by its message UUID. Use the message id from syfo_read_messages or syfo_send_message.",
+			Annotations: map[string]any{"destructiveHint": true},
+			InputSchema: map[string]any{
+				"type": "object", "required": []string{"messageId"},
+				"properties": map[string]any{
+					"messageId": map[string]any{"type": "string", "format": "uuid"},
+					"server":    map[string]any{"type": "string", "description": "Workspace slug"},
+				},
+			},
+			Handler: func(ctx context.Context, c *client.SyfoClient, args map[string]any) (any, error) {
+				id, err := reqUUID(args, "messageId")
+				if err != nil {
+					return nil, err
+				}
+				server, _, err := optNonBlank(args, "server")
+				if err != nil {
+					return nil, err
+				}
+				slug, err := c.GetDefaultServer(server)
+				if err != nil {
+					return nil, err
+				}
+				return c.RecallMessage(ctx, slug, strings.TrimSpace(id))
+			},
+		},
+		{
 			Name:        "syfo_send_message",
 			Description: "Send a message to a Syfo channel, thread, or DM as the logged-in human user. Automatically converts plain '@Name' mentions into Syfo structured mentions so mention-only agents wake reliably.",
 			InputSchema: map[string]any{
