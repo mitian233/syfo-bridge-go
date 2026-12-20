@@ -1,7 +1,8 @@
-.PHONY: build test install install-skill clean
+.PHONY: build test install install-skill install-pi clean
 
 BIN_DIR ?= bin
 INSTALL_DIR ?= $(HOME)/.local/bin
+PI_AGENT_DIR ?= $(HOME)/.pi/agent
 BASE_VERSION ?= $(shell sed -n 's/^var Version = "\([^"]*\)"/\1/p' internal/version/version.go)
 EXACT_TAG := $(shell git describe --exact-match --tags HEAD 2>/dev/null)
 GIT_SHA := $(shell git rev-parse --short HEAD 2>/dev/null)
@@ -27,6 +28,11 @@ install-skill:
 	@mkdir -p "$(HOME)/.agents/skills"
 	@test "$(HOME)/.agents/skills/syfo-subagent" -ef "$(CURDIR)/skills/syfo-subagent" || \
 		ln -sT "$(CURDIR)/skills/syfo-subagent" "$(HOME)/.agents/skills/syfo-subagent"
+
+install-pi: install-skill
+	@mkdir -p "$(PI_AGENT_DIR)/extensions"
+	@test "$(PI_AGENT_DIR)/extensions/syfo-subagent.ts" -ef "$(CURDIR)/skills/syfo-subagent/pi.ts" || \
+		ln -sT "$(CURDIR)/skills/syfo-subagent/pi.ts" "$(PI_AGENT_DIR)/extensions/syfo-subagent.ts"
 
 clean:
 	rm -rf $(BIN_DIR)

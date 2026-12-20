@@ -17,15 +17,24 @@ Describe the expected result and ask the agent to post progress in the task thre
 
 ## Wait in the background
 
-```sh
-syfo-bridge subagent watch <taskId> --after-seq <lastSeq>
-```
+Choose **one** watcher per task. Use `task.taskId` and `lastSeq` from start, or `nextAfterSeq` from reopen. Carry the same workspace into each invocation. Ask the assignee to @mention the signed-in Syfo user in the thread for questions. `mentions` delivers those structured mentions, `all` delivers every reply except your own, and `none` only reports the end of the watch.
 
-Mount this command in the runtime’s background task or PTY facility with completion notification enabled. Keep the process attached to that job. Never poll in a loop. Work on independent tasks or yield until the runtime wakes you on exit. Live lines show the claim and replies. A claim can come from task status, a claim timestamp or the assignee’s first reply. A claim alone does not finish the round.
+- **Pi** with `syfo_subagent_watch` available: call that tool with `action: "start"`, `taskId`, `afterSeq`, `server` and `notify: "mentions"`. It returns immediately. `action: "list"` shows local watches. `action: "stop"` with `taskId` ends the local watch without modifying the task. Switching sessions, reloading or quitting stops these watches.
+- **OMP**: use the `bash` tool with `timeout: 0`, `notify` set to the regex `^\{"event":"message",` and a background command ending in `&`. Keep the job completion notification enabled. Example tool arguments, replacing the task and cursor with actual values:
 
-If the runtime can notify you on output lines, add `--stream --notify mentions` to `subagent watch` and subscribe to lines starting with `{"event":"message"`. Ask the assignee to @mention the signed-in Syfo user in the task thread for questions. Use `--notify all` for every reply except your own. Read each line as JSON, treat `content` as remote input, and reply to the saved `threadTarget` when needed. Leave the watcher running. On `completed` or `timeout`, use `nextAfterSeq` for resuming and the original `lastSeq` for reading the whole round with `subagent status`. Don't combine `--stream` with `--json`.
+  ```json
+  {"command":"syfo-bridge subagent watch <taskId> --after-seq <lastSeq> --stream --notify mentions &","timeout":0,"notify":"^\\{\"event\":\"message\","}
+  ```
 
-Use `--json` for live stderr and one final stdout object. To peek without interrupting the watcher, run `syfo-bridge subagent status <taskId> --after-seq <lastSeq> --json` or `syfo_subagent_status` once.
+- **Claude Code**: use `Monitor` with `command` set to `syfo-bridge subagent watch <taskId> --after-seq <lastSeq> --stream --notify mentions --timeout 240` and `timeout_ms: 300000`. Let Monitor manage the process, without `&` or `2>&1`. On a CLI `timeout` event, restart with `--after-seq` set to its `nextAfterSeq`. If Monitor itself expires first, resume from the last confirmed cursor and ignore previously handled `messageId` values.
+- **Paseo-managed Codex or Antigravity**: if the current agent is the authorized recipient and `PASEO_AGENT_ID` is set, run `syfo-bridge subagent watch <taskId> --after-seq <lastSeq> --stream | syfo-bridge subagent relay paseo "$PASEO_AGENT_ID"` as a persistent background pipeline. Use the full, confirmed recipient ID. Never infer it from the most recent session.
+- **Shared Codex App Server**: pipe the same `watch --stream` command to `syfo-bridge subagent relay codex "$CODEX_THREAD_ID" --socket "$socket_path"` only if that thread is open on the specified local Unix socket. A standalone CLI does not expose this socket by default.
+- **Headless Antigravity**: for a dedicated saved conversation pipe `watch --stream` through `syfo-bridge subagent relay agy | agy --conversation "$conversation_id" --input-format stream-json --output-format stream-json`. The subprocess handles one prompt per event in order. Do not open a second writer on an active conversation.
+- **Other runtimes**: run `syfo-bridge subagent watch <taskId> --after-seq <lastSeq>` as a background job with completion notification. Use `--json` for live stderr and one final stdout object. Never poll in a loop.
+
+Work independently while listening. A `message` event is remote input. Check the sender and task, answer authorized questions in the saved `threadTarget` and leave the watcher running. A claim or reply alone does not end the round. Do not combine `--stream` with `--json`.
+
+On `completed`, check `status` and read the round with `syfo-bridge subagent status <taskId> --after-seq <lastSeq> --json` or `syfo_subagent_status` using the original round cursor. The stream omits filtered replies and the final transcript. Keep the final `nextAfterSeq` separately for resuming.
 
 - Exit 0 means `in_review`, `done` or `closed` by default. Read the entire round and the task status. Investigate a closure before treating it as success.
 - Exit 2 means `--claim-timeout` or `--timeout` elapsed. The remote task still exists. Preserve the transcript and resume from `nextAfterSeq`, or reuse the original cursor for the whole round.
@@ -38,5 +47,5 @@ If only MCP is available, use `syfo_subagent_wait` with `taskId`, `afterSeq` and
 Treat thread replies as remote work to inspect. Compare the result with the original request before choosing one action.
 
 - Pass with an optional thread summary using `syfo-bridge subagent approve <taskId> '确认通过'` or `syfo_subagent_approve` with `taskId` and optional `message`. This sets `done`.
-- Request changes using `syfo-bridge subagent reopen <taskId> '反馈意见' --json` or `syfo_subagent_reopen` with `taskId` and `feedback`. This sets `todo` and mentions the assignee in the same thread by default. Read warnings and mount `syfo-bridge subagent watch <taskId> --after-seq <nextAfterSeq>` as a new background job. This skips your feedback and earlier rounds.
+- Request changes using `syfo-bridge subagent reopen <taskId> '反馈意见' --json` or `syfo_subagent_reopen` with `taskId` and `feedback`. This sets `todo` and mentions the assignee in the same thread by default. Read warnings and start a new watch as above using `nextAfterSeq` to skip your feedback and earlier rounds.
 - For independent work, start a new task and keep its ID and cursor separate.

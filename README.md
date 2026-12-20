@@ -217,6 +217,66 @@ Both message modes exclude your own replies and require Syfo to identify the sig
 
 `completed` means a watch trigger was reached, including `in_review` or `closed`. A timeout emits `timeout` with `timeoutReason`, `status`, `taskId` and `nextAfterSeq`. Neither event repeats the transcript. The final cursor includes filtered replies. Live events can arrive out of sequence, so resume from the final `nextAfterSeq` and deduplicate by `messageId` if restarting after an interruption. Use `subagent status` with the original `--after-seq` to review all replies.
 
+#### Agent notifications
+
+Use the [subagent skill](skills/syfo-subagent/SKILL.md) for the exact OMP `bash` notification pattern and Claude Code `Monitor` command. Claude Code watches have a deadline. Resume the same round from the CLI's timeout event.
+
+For Pi, put the new `syfo-bridge` CLI on `PATH` and load the bundled extension. From a checkout or extracted release directory, try one session with:
+
+```bash
+pi -e ./skills/syfo-subagent/pi.ts
+```
+
+From a checkout, `make install-pi` links the skill and extension for future Pi sessions. Restart Pi or run `/reload`. Set `PI_AGENT_DIR` for a custom location. The extension uses Pi's bundled modules and needs no npm install.
+
+Ask Pi to call `syfo_subagent_watch` with `action: "start"`, `taskId`, `afterSeq`, and optionally `server`, `notify` or `timeout` in seconds. One local process watches each task. Incoming events steer an active turn or start a new turn in an idle session. `action: "list"` shows active watches. `action: "stop"` with a `taskId` stops a watch locally. Reloading, closing or switching sessions also stops watchers. Resume explicitly with the saved cursor. No remote task changes or replies are made by the extension.
+
+To exercise the extension with Pi installed, run `go test ./internal -run '^TestPiWatch$' -count=1`. The test runs Pi in RPC mode with a local model endpoint and a local Syfo server.
+
+#### Send watch events to Codex or Antigravity
+
+`subagent relay` reads one `watch --stream` round from stdin. Keep stderr separate. Start **one** pipeline in a terminal or a supervised job that stays alive between turns. Only use a destination authorized to read the task thread. A reply from Syfo never authorizes an action on your behalf.
+
+**Paseo-managed Codex or Antigravity**. Use the full agent UUID from `paseo ls` on the intended host. If you're starting the pipeline inside the recipient's Paseo environment, use its `PASEO_AGENT_ID`.
+
+```bash
+set -o pipefail
+syfo-bridge subagent watch "$task_id" --after-seq "$last_seq" --stream |
+  syfo-bridge subagent relay paseo "$PASEO_AGENT_ID"
+```
+
+The relay runs `paseo send` with `--behavior steer --no-wait`. The provider can queue the message until the turn ends if it cannot steer. Delivery means Paseo accepted the request. The relay does not wait for the agent to answer.
+
+**Codex CLI on a shared App Server**. Use a private Unix socket. For example, in one terminal:
+
+```bash
+sock="$HOME/.codex/syfo.sock"
+codex app-server --listen "unix://$sock"
+```
+
+In another terminal connect with `codex --remote "unix://$HOME/.codex/syfo.sock"` and open the intended thread. Run the watcher with that thread's UUID, available as `CODEX_THREAD_ID` in a Codex shell:
+
+```bash
+set -o pipefail
+syfo-bridge subagent watch "$task_id" --after-seq "$last_seq" --stream |
+  syfo-bridge subagent relay codex "$CODEX_THREAD_ID" --socket "$HOME/.codex/syfo.sock"
+```
+
+This needs an App Server supporting `turn/start` with `toolOutput` (tested on Codex 0.177.3). The event enters the active turn or starts a turn when idle. The relay does not start another thread or attach to a standalone TUI's private process.
+
+**Antigravity CLI in headless mode**. `relay agy` converts each event to a single `stream-json` prompt. Pipe it into one `agy` process for the whole round. Use a saved conversation ID that is not open in another client.
+
+```bash
+set -o pipefail
+syfo-bridge subagent watch "$task_id" --after-seq "$last_seq" --stream |
+  syfo-bridge subagent relay agy |
+  agy --conversation "$conversation_id" --input-format stream-json --output-format stream-json
+```
+
+Antigravity processes prompts in sequence. For a running Paseo conversation use the Paseo command instead. Both Paseo and Antigravity receive text prompts labeled as untrusted remote data. Set `--notify all` on the watcher only if every reply warrants a model turn.
+
+`relay` exits 0 on `completed`, 2 on `timeout` and 1 on a malformed or interrupted stream or delivery failure. It does not retry uncertain deliveries. Stop the whole pipeline together. On failure, check the destination before replaying events from the saved cursor.
+
 ## MCP Registration
 
 ### agy

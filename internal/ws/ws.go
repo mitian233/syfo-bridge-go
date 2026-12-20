@@ -69,7 +69,27 @@ func Dial(ctx context.Context, rawURL string) (Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	return upgrade(ctx, netConn, u)
+}
 
+// DialUnix connects to a local WebSocket. A context deadline also bounds
+// subsequent reads and writes for the lifetime of this short RPC connection.
+func DialUnix(ctx context.Context, path string) (Conn, error) {
+	var dialer net.Dialer
+	c, err := dialer.DialContext(ctx, "unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := c.SetDeadline(deadline); err != nil {
+			_ = c.Close()
+			return nil, err
+		}
+	}
+	return upgrade(ctx, c, &url.URL{Host: "localhost", Path: "/"})
+}
+
+func upgrade(ctx context.Context, netConn net.Conn, u *url.URL) (Conn, error) {
 	// Cancel handshake if ctx is cancelled.
 	stopWatch := make(chan struct{})
 	go func() {

@@ -61,6 +61,9 @@ Usage:
   syfo-bridge subagent start <channel> <title> --assignee <nameOrId> [options]
   syfo-bridge subagent start --message-id <uuid> --assignee <nameOrId> [options]
   syfo-bridge subagent watch <taskId> [--after-seq N] [--stream [--notify mentions|all|none]] [watch options]
+  syfo-bridge subagent relay codex <threadId> --socket <path>
+  syfo-bridge subagent relay paseo <agentId>
+  syfo-bridge subagent relay agy
   syfo-bridge subagent status <taskId> [--after-seq N] [--limit N]
   syfo-bridge subagent approve <taskId> [message] [--mention <name>...] [--attachment-ids <id,...>]
   syfo-bridge subagent reopen <taskId> <feedback> [options]
@@ -69,7 +72,8 @@ Usage:
   Start also accepts --artifact-references <json> and --reviewer-principal-id <id>.
   Watch options: --trigger-status <status,...> --poll-interval <sec> --claim-timeout <sec> --timeout <sec>
   Watch --stream emits one JSON event per line instead of --json. Default: notify on mentions of you.
-  All subagent commands accept --server <slug> and --json. Watch exits 0 on trigger, 2 on timeout.
+  Relay reads watch --stream from stdin. The agy formatter writes stream-json prompts to stdout.
+  Other subagent commands accept --server <slug> and --json. Watch exits 0 on trigger, 2 on timeout.
 
 Global options:
   --config-dir <dir>                  Configuration directory containing session.json
@@ -849,6 +853,9 @@ func runInner(ctx context.Context, argv []string, ioStreams IO) (int, error) {
 	}
 	if cmd == "update" {
 		return handleUpdate(ctx, flags, ioStreams)
+	}
+	if cmd == "subagent" && sub == "relay" {
+		return relaySubagent(ctx, flags, ioStreams.Stdin, ioStreams.Stdout)
 	}
 
 	finishUpdateNotice := startPassiveUpdateCheck(ctx, cmd, sub, flags, ioStreams)
