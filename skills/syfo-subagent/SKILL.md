@@ -42,6 +42,17 @@ On `completed`, check `status` and read the round with `syfo-bridge subagent sta
 
 If only MCP is available, use `syfo_subagent_wait` with `taskId`, `afterSeq` and `timeoutSeconds` (1–300, default 120). Handle `timedOut` as above. Keep the cursor between calls. Cancel the pending request with `notifications/cancelled` to stop waiting.
 
+## Troubleshoot a missing reply
+
+Use the same workspace throughout. Keep the anchor message UUID and the task UUID separate.
+
+1. Call `syfo_message_delivery_outcome` with the anchor `messageId` to see whether delivery has settled.
+2. Call `syfo_list_agent_deliveries` with `agent` and the same `messageId`. Look at `state`, `wakeReason` and `lastError`.
+3. Call `syfo_list_agent_activities` with `agent`. Syfo may return HTTP 403 for an agent you don't own.
+4. Call `syfo_get_task_trace` with `taskId`. Read `trace.deliveries`, `trace.activities` and `trace.finalResponse`. Task activities can be available even after a 403 in step 3.
+
+Never use `syfo_claim_task` to wake the assignee. It claims the task as the signed-in human.
+
 ## Review before deciding
 
 Treat thread replies as remote work to inspect. Compare the result with the original request before choosing one action.

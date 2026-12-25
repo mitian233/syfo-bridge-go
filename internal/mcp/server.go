@@ -50,12 +50,14 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
+type toolHandler func(ctx context.Context, c *client.SyfoClient, args map[string]any) (any, error)
+
 type toolDefinition struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
 	Annotations map[string]any `json:"annotations,omitempty"`
-	Handler     func(ctx context.Context, c *client.SyfoClient, args map[string]any) (any, error)
+	Handler     toolHandler
 }
 
 func okResult(payload any) map[string]any {
@@ -193,9 +195,46 @@ func reqUUID(args map[string]any, key string) (string, error) {
 	return s, nil
 }
 
+func workspaceSchema(properties map[string]any, required ...string) map[string]any {
+	properties["server"] = map[string]any{"type": "string", "description": "Workspace slug"}
+	out := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
+	if len(required) > 0 {
+		out["required"] = required
+	}
+	return out
+}
+
+func workspaceSlug(c *client.SyfoClient, args map[string]any) (string, error) {
+	server, _, err := optNonBlank(args, "server")
+	if err != nil {
+		return "", err
+	}
+	return c.GetDefaultServer(server)
+}
+
+// Apply to tools whose schemas allow neither extra keys nor null values.
+func strictTools(tools []toolDefinition) []toolDefinition {
+	for i := range tools {
+		handler := tools[i].Handler
+		properties := tools[i].InputSchema["properties"].(map[string]any)
+		tools[i].Handler = func(ctx context.Context, c *client.SyfoClient, args map[string]any) (any, error) {
+			for key, value := range args {
+				if _, ok := properties[key]; !ok {
+					return nil, fmt.Errorf("Unknown argument %q", key)
+				}
+				if value == nil {
+					return nil, fmt.Errorf("Invalid argument %q: null is not allowed", key)
+				}
+			}
+			return handler(ctx, c, args)
+		}
+	}
+	return tools
+}
+
 func buildTools() []toolDefinition {
 	readOnly := map[string]any{"readOnlyHint": true}
-	return append([]toolDefinition{
+	tools := []toolDefinition{
 		{
 			Name:        "syfo_auth_status",
 			Description: "Check whether syfo-bridge has an authenticated Syfo human session cookie and inspect the active user.",
@@ -719,7 +758,10 @@ func buildTools() []toolDefinition {
 				})
 			},
 		},
-	}, append(taskTools(readOnly), subagentTools(readOnly)...)...)
+	}
+	tools = append(tools, strictTools(observabilityTools(readOnly))...)
+	tools = append(tools, taskTools(readOnly)...)
+	return append(tools, subagentTools(readOnly)...)
 }
 
 // ServerOptions configures the Syfo MCP server.

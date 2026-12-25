@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/mitian233/syfo-bridge-go/internal/client"
@@ -22,11 +20,21 @@ func handleTask(ctx context.Context, c *client.SyfoClient, flags *parsedArgs, st
 	args := flags.positionals[2:]
 	var result map[string]any
 	switch action {
-	case "list":
+	case "list", "counts", "assignees", "workflow-signals":
 		if len(args) != 0 {
 			return 1, fmt.Errorf("Use --channel to specify a channel")
 		}
-		result, err = listTasks(ctx, c, slug, flags)
+		filters := taskFilters(flags)
+		switch action {
+		case "list":
+			result, err = service.ListTasks(ctx, c, slug, filters)
+		case "counts":
+			result, err = service.GetTaskCounts(ctx, c, slug, filters)
+		case "assignees":
+			result, err = service.ListTaskAssignees(ctx, c, slug, filters)
+		case "workflow-signals":
+			result, err = service.GetTaskWorkflowSignals(ctx, c, slug, filters)
+		}
 	case "create":
 		result, err = createTask(ctx, c, slug, args, flags)
 	default:
@@ -40,6 +48,12 @@ func handleTask(ctx context.Context, c *client.SyfoClient, flags *parsedArgs, st
 		switch action {
 		case "get":
 			result, err = c.GetTask(ctx, slug, id)
+		case "claim":
+			result, err = service.ClaimTask(ctx, c, slug, id)
+		case "unclaim":
+			result, err = service.UnclaimTask(ctx, c, slug, id)
+		case "trace":
+			result, err = service.GetTaskTrace(ctx, c, slug, id)
 		case "update":
 			result, err = updateTask(ctx, c, slug, id, flags)
 		case "assign":
@@ -61,33 +75,21 @@ func handleTask(ctx context.Context, c *client.SyfoClient, flags *parsedArgs, st
 	return 0, nil
 }
 
-func listTasks(ctx context.Context, c *client.SyfoClient, slug string, flags *parsedArgs) (map[string]any, error) {
-	query := make(url.Values)
-	for flag, param := range map[string]string{"assignee": "assignee", "assignee-id": "assigneeId", "query": "q", "cursor": "cursor"} {
-		if value := flags.strings[flag]; value != "" {
-			query.Set(param, value)
+func taskFilters(flags *parsedArgs) service.TaskFilters {
+	f := flags.strings
+	filters := service.TaskFilters{
+		Channel: f["channel"], SourceChannel: f["source-channel"], Scope: f["scope"],
+		Assignee: f["assignee"], AssigneeID: f["assignee-id"], Reviewer: f["reviewer"],
+		Blocked: f["blocked"], Query: f["query"], Sort: f["sort"], Dir: f["dir"],
+		Cursor: f["cursor"], Limit: flags.ints["limit"],
+	}
+	if f["status"] != "" {
+		filters.Status = strings.Split(f["status"], ",")
+		for i, status := range filters.Status {
+			filters.Status[i] = strings.TrimSpace(status)
 		}
 	}
-	switch flags.strings["scope"] {
-	case "", "all":
-	case "mine":
-		query.Set("scope", "mine")
-	default:
-		return nil, fmt.Errorf("--scope must be mine or all")
-	}
-	if statuses := flags.strings["status"]; statuses != "" {
-		for _, raw := range strings.Split(statuses, ",") {
-			status := strings.TrimSpace(raw)
-			if !service.ValidTaskStatus(status) {
-				return nil, fmt.Errorf("Invalid task status %q", status)
-			}
-			query.Add("status", status)
-		}
-	}
-	if limit, ok := flags.ints["limit"]; ok {
-		query.Set("limit", strconv.FormatInt(limit, 10))
-	}
-	return service.ListTasks(ctx, c, slug, flags.strings["channel"], query)
+	return filters
 }
 
 func createTask(ctx context.Context, c *client.SyfoClient, slug string, args []string, flags *parsedArgs) (map[string]any, error) {

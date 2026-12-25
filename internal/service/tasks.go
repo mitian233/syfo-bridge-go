@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/mitian233/syfo-bridge-go/internal/client"
@@ -38,13 +39,121 @@ func taskChannelID(ctx context.Context, c *client.SyfoClient, slug, channel stri
 	return *resolved.ChannelID, nil
 }
 
-func ListTasks(ctx context.Context, c *client.SyfoClient, slug, channel string, query url.Values) (map[string]any, error) {
-	if channel != "" {
-		id, err := taskChannelID(ctx, c, slug, channel)
-		if err != nil {
-			return nil, err
+func ClaimTask(ctx context.Context, c *client.SyfoClient, slug, id string) (map[string]any, error) {
+	return c.ClaimTask(ctx, slug, id)
+}
+
+func UnclaimTask(ctx context.Context, c *client.SyfoClient, slug, id string) (map[string]any, error) {
+	return c.UnclaimTask(ctx, slug, id)
+}
+
+func GetTaskTrace(ctx context.Context, c *client.SyfoClient, slug, id string) (map[string]any, error) {
+	return c.GetTaskTrace(ctx, slug, id)
+}
+
+type TaskFilters struct {
+	Channel, SourceChannel, Scope                  string
+	Assignee, AssigneeID, Reviewer, Blocked, Query string
+	Status                                         []string
+	Sort, Dir, Cursor                              string
+	Limit                                          int64
+}
+
+func applyTaskChannelFilters(ctx context.Context, c *client.SyfoClient, slug string, filters TaskFilters, query url.Values) error {
+	for _, field := range []struct{ key, target string }{
+		{"channelId", filters.Channel}, {"sourceChannelId", filters.SourceChannel},
+	} {
+		if field.target == "" {
+			continue
 		}
-		query.Set("channelId", id)
+		id, err := taskChannelID(ctx, c, slug, field.target)
+		if err != nil {
+			return err
+		}
+		query.Set(field.key, id)
+	}
+	return nil
+}
+
+func buildTaskFilterQuery(ctx context.Context, c *client.SyfoClient, slug string, filters TaskFilters) (url.Values, error) {
+	query := make(url.Values)
+	switch filters.Scope {
+	case "", "all":
+	case "mine":
+		query.Set("scope", "mine")
+	default:
+		return nil, fmt.Errorf("Invalid scope: expected mine or all")
+	}
+	switch filters.Blocked {
+	case "", "blocked", "clear":
+	default:
+		return nil, fmt.Errorf("Invalid blocked filter: expected blocked or clear")
+	}
+	switch filters.Sort {
+	case "", "updated", "created", "number":
+	default:
+		return nil, fmt.Errorf("Invalid sort: expected updated, created or number")
+	}
+	switch filters.Dir {
+	case "", "asc", "desc":
+	default:
+		return nil, fmt.Errorf("Invalid dir: expected asc or desc")
+	}
+	for _, field := range []struct{ key, value string }{
+		{"assignee", filters.Assignee}, {"assigneeId", filters.AssigneeID}, {"reviewer", filters.Reviewer},
+		{"blocked", filters.Blocked}, {"q", filters.Query}, {"sort", filters.Sort}, {"dir", filters.Dir}, {"cursor", filters.Cursor},
+	} {
+		if field.value != "" {
+			query.Set(field.key, field.value)
+		}
+	}
+	for _, status := range filters.Status {
+		if !ValidTaskStatus(status) {
+			return nil, fmt.Errorf("Invalid task status %q", status)
+		}
+		query.Add("status", status)
+	}
+	if filters.Limit > 0 {
+		query.Set("limit", strconv.FormatInt(filters.Limit, 10))
+	}
+	if err := applyTaskChannelFilters(ctx, c, slug, filters, query); err != nil {
+		return nil, err
+	}
+	return query, nil
+}
+
+func GetTaskCounts(ctx context.Context, c *client.SyfoClient, slug string, filters TaskFilters) (map[string]any, error) {
+	query, err := buildTaskFilterQuery(ctx, c, slug, filters)
+	if err != nil {
+		return nil, err
+	}
+	return c.GetTaskCounts(ctx, slug, query)
+}
+
+func ListTaskAssignees(ctx context.Context, c *client.SyfoClient, slug string, filters TaskFilters) (map[string]any, error) {
+	query, err := buildTaskFilterQuery(ctx, c, slug, filters)
+	if err != nil {
+		return nil, err
+	}
+	return c.ListTaskAssignees(ctx, slug, query)
+}
+
+func GetTaskWorkflowSignals(ctx context.Context, c *client.SyfoClient, slug string, filters TaskFilters) (map[string]any, error) {
+	query, err := buildTaskFilterQuery(ctx, c, slug, filters)
+	if err != nil {
+		return nil, err
+	}
+	// Unlike the other task queries, workflow signals send an explicit all scope.
+	if filters.Scope == "all" {
+		query.Set("scope", "all")
+	}
+	return c.GetTaskWorkflowSignals(ctx, slug, query)
+}
+
+func ListTasks(ctx context.Context, c *client.SyfoClient, slug string, filters TaskFilters) (map[string]any, error) {
+	query, err := buildTaskFilterQuery(ctx, c, slug, filters)
+	if err != nil {
+		return nil, err
 	}
 	query.Set("format", "columnar")
 	result, err := c.ListTasks(ctx, slug, query)

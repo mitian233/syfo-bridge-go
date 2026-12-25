@@ -16,7 +16,31 @@ func taskPath(slug, id string) string {
 }
 
 func (c *SyfoClient) ListTasks(ctx context.Context, slug string, query url.Values) (map[string]any, error) {
-	return c.RequestMap(ctx, workspaceTaskPath(slug)+"?"+query.Encode(), RequestOptions{})
+	return c.getWithQuery(ctx, workspaceTaskPath(slug), query)
+}
+
+func (c *SyfoClient) GetTaskCounts(ctx context.Context, slug string, query url.Values) (map[string]any, error) {
+	return c.getWithQuery(ctx, workspaceTaskPath(slug)+"/counts", query)
+}
+
+func (c *SyfoClient) ListTaskAssignees(ctx context.Context, slug string, query url.Values) (map[string]any, error) {
+	return c.getWithQuery(ctx, workspaceTaskPath(slug)+"/assignees", query)
+}
+
+func (c *SyfoClient) GetTaskWorkflowSignals(ctx context.Context, slug string, query url.Values) (map[string]any, error) {
+	return c.getWithQuery(ctx, workspaceTaskPath(slug)+"/workflow-signals", query)
+}
+
+func (c *SyfoClient) GetTaskTrace(ctx context.Context, slug, id string) (map[string]any, error) {
+	return c.RequestMap(ctx, taskPath(slug, id)+"/trace", RequestOptions{})
+}
+
+func (c *SyfoClient) ClaimTask(ctx context.Context, slug, id string) (map[string]any, error) {
+	return c.RequestMap(ctx, taskPath(slug, id)+"/claim", RequestOptions{Method: http.MethodPost})
+}
+
+func (c *SyfoClient) UnclaimTask(ctx context.Context, slug, id string) (map[string]any, error) {
+	return c.RequestMap(ctx, taskPath(slug, id)+"/claim", RequestOptions{Method: http.MethodDelete})
 }
 
 func (c *SyfoClient) GetTask(ctx context.Context, slug, id string) (map[string]any, error) {

@@ -3,8 +3,6 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/mitian233/syfo-bridge-go/internal/client"
@@ -17,15 +15,23 @@ func taskTools(readOnly map[string]any) []toolDefinition {
 	uuid := map[string]any{"type": "string", "format": "uuid"}
 	nullableText := map[string]any{"type": []string{"string", "null"}}
 	status := map[string]any{"type": "string", "enum": taskStatuses}
-	schema := func(properties map[string]any, required ...string) map[string]any {
-		properties["server"] = map[string]any{"type": "string", "description": "Workspace slug"}
-		out := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
-		if len(required) > 0 {
-			out["required"] = required
+	scope := map[string]any{"type": "string", "enum": []string{"mine", "all"}}
+	filters := func() map[string]any {
+		return map[string]any{
+			"channel": text, "sourceChannel": text, "scope": scope, "assignee": text, "assigneeId": text,
+			"reviewer": text, "blocked": map[string]any{"type": "string", "enum": []string{"blocked", "clear"}}, "q": text,
 		}
-		return out
 	}
-	createSchema := schema(map[string]any{
+	assignees := filters()
+	assignees["status"] = map[string]any{"type": "array", "items": status}
+	list := filters()
+	list["status"] = assignees["status"]
+	list["sort"] = map[string]any{"type": "string", "enum": []string{"updated", "created", "number"}}
+	list["dir"] = map[string]any{"type": "string", "enum": []string{"asc", "desc"}}
+	list["cursor"] = text
+	list["limit"] = map[string]any{"type": "integer", "minimum": 1, "maximum": 100}
+	byID := workspaceSchema(map[string]any{"taskId": uuid}, "taskId")
+	createSchema := workspaceSchema(map[string]any{
 		"channel": text, "title": text, "messageId": uuid,
 		"mentions":           map[string]any{"type": "array", "items": text},
 		"attachmentIds":      map[string]any{"type": "array", "items": uuid},
@@ -38,84 +44,82 @@ func taskTools(readOnly map[string]any) []toolDefinition {
 			{"required": []string{"attachmentIds"}}, {"required": []string{"artifactReferences"}},
 		}}},
 	}
-	return []toolDefinition{
+	tools := strictTools([]toolDefinition{
 		{Name: "syfo_list_tasks", Description: "List native Syfo tasks in a workspace or channel. Returns task UUIDs and a cursor when more results are available.", Annotations: readOnly,
-			InputSchema: schema(map[string]any{
-				"channel": text, "status": map[string]any{"type": "array", "items": status},
-				"scope":    map[string]any{"type": "string", "enum": []string{"mine", "all"}},
-				"assignee": text, "assigneeId": text, "q": text, "cursor": text,
-				"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
-			}), Handler: listTasks},
+			InputSchema: workspaceSchema(list), Handler: taskQueryHandler(service.ListTasks)},
+		{Name: "syfo_get_task_counts", Description: "Count matching tasks by status.", Annotations: readOnly,
+			InputSchema: workspaceSchema(filters()), Handler: taskQueryHandler(service.GetTaskCounts)},
+		{Name: "syfo_list_task_assignees", Description: "List assignees and their matching task counts.", Annotations: readOnly,
+			InputSchema: workspaceSchema(assignees), Handler: taskQueryHandler(service.ListTaskAssignees)},
+		{Name: "syfo_get_task_workflow_signals", Description: "Read task workflow signals, their severity and recommended actions.", Annotations: readOnly,
+			InputSchema: workspaceSchema(map[string]any{"channel": text, "scope": scope}), Handler: taskQueryHandler(service.GetTaskWorkflowSignals)},
+		{Name: "syfo_claim_task", Description: "Claim a task as the signed-in human user.", InputSchema: byID, Handler: taskIDHandler(service.ClaimTask)},
+		{Name: "syfo_unclaim_task", Description: "Release the signed-in user's claim on a task.", InputSchema: byID, Handler: taskIDHandler(service.UnclaimTask)},
+		{Name: "syfo_get_task_trace", Description: "Read the task, anchor, thread, deliveries, activities and final response.", Annotations: readOnly,
+			InputSchema: byID, Handler: taskIDHandler(service.GetTaskTrace)},
+	})
+	return append(tools, []toolDefinition{
 		{Name: "syfo_get_task", Description: "Read a native Syfo task by task UUID, not by anchor message ID or task number.", Annotations: readOnly,
-			InputSchema: schema(map[string]any{"taskId": uuid}, "taskId"), Handler: getTask},
+			InputSchema: byID, Handler: getTask},
 		{Name: "syfo_create_task", Description: "Create a native Syfo task with channel and title, or convert an existing message using messageId. Use syfo_assign_task to set the assignee.",
 			InputSchema: createSchema, Handler: createTask},
 		{Name: "syfo_update_task", Description: "Update a task's status or details. Pass null to clear a detail. If metadata is saved but status fails, returns partialSuccess and the saved task.",
-			InputSchema: schema(map[string]any{"taskId": uuid, "status": status, "nextAction": nullableText, "resumeTrigger": nullableText, "reviewerPrincipalId": nullableText}, "taskId"), Handler: updateTask},
+			InputSchema: workspaceSchema(map[string]any{"taskId": uuid, "status": status, "nextAction": nullableText, "resumeTrigger": nullableText, "reviewerPrincipalId": nullableText}, "taskId"), Handler: updateTask},
 		{Name: "syfo_assign_task", Description: "Set or replace a task's assignee by name, handle, or {type, id}. Pass null to clear the assignee.",
-			InputSchema: schema(map[string]any{"taskId": uuid, "assignee": map[string]any{"oneOf": []map[string]any{
+			InputSchema: workspaceSchema(map[string]any{"taskId": uuid, "assignee": map[string]any{"oneOf": []map[string]any{
 				text, {"type": "null"}, {"type": "object", "required": []string{"type", "id"}, "additionalProperties": false, "properties": map[string]any{"type": map[string]any{"type": "string", "enum": []string{"user", "agent"}}, "id": text}},
 			}}}, "taskId", "assignee"), Handler: assignTask},
 		{Name: "syfo_remove_task_marker", Description: "Remove a task marker by task UUID, keeping the original message.",
-			InputSchema: schema(map[string]any{"taskId": uuid}, "taskId"), Annotations: map[string]any{"destructiveHint": true}, Handler: removeTaskMarker},
-	}
+			InputSchema: byID, Annotations: map[string]any{"destructiveHint": true}, Handler: removeTaskMarker},
+	}...)
 }
 
-func taskWorkspace(c *client.SyfoClient, args map[string]any) (string, error) {
-	server, _, err := optNonBlank(args, "server")
-	if err != nil {
-		return "", err
-	}
-	return c.GetDefaultServer(server)
-}
-
-func listTasks(ctx context.Context, c *client.SyfoClient, args map[string]any) (any, error) {
-	channel, _, err := optNonBlank(args, "channel")
-	if err != nil {
-		return nil, err
-	}
-	query := make(url.Values)
-	for _, key := range []string{"scope", "assignee", "assigneeId", "q", "cursor"} {
-		value, ok, err := optNonBlank(args, key)
+func taskQueryHandler(run func(context.Context, *client.SyfoClient, string, service.TaskFilters) (map[string]any, error)) toolHandler {
+	return func(ctx context.Context, c *client.SyfoClient, args map[string]any) (any, error) {
+		var f service.TaskFilters
+		for _, field := range []struct {
+			key string
+			dst *string
+		}{
+			{"channel", &f.Channel}, {"sourceChannel", &f.SourceChannel}, {"scope", &f.Scope},
+			{"assignee", &f.Assignee}, {"assigneeId", &f.AssigneeID}, {"reviewer", &f.Reviewer},
+			{"blocked", &f.Blocked}, {"q", &f.Query}, {"sort", &f.Sort}, {"dir", &f.Dir}, {"cursor", &f.Cursor},
+		} {
+			value, _, err := optNonBlank(args, field.key)
+			if err != nil {
+				return nil, err
+			}
+			*field.dst = value
+		}
+		var err error
+		f.Status, err = optStringSlice(args, "status")
 		if err != nil {
 			return nil, err
 		}
-		if !ok {
-			continue
+		f.Limit, _, err = optIntRange(args, "limit", 1, 100)
+		if err != nil {
+			return nil, err
 		}
-		if key == "scope" {
-			switch value {
-			case "all":
-				continue
-			case "mine":
-			default:
-				return nil, fmt.Errorf("Invalid scope: expected mine or all")
-			}
+		slug, err := workspaceSlug(c, args)
+		if err != nil {
+			return nil, err
 		}
-		query.Set(key, value)
+		return run(ctx, c, slug, f)
 	}
-	statuses, err := optStringSlice(args, "status")
-	if err != nil {
-		return nil, err
-	}
-	for _, status := range statuses {
-		if !service.ValidTaskStatus(status) {
-			return nil, fmt.Errorf("Invalid task status %q", status)
+}
+
+func taskIDHandler(run func(context.Context, *client.SyfoClient, string, string) (map[string]any, error)) toolHandler {
+	return func(ctx context.Context, c *client.SyfoClient, args map[string]any) (any, error) {
+		id, err := reqUUID(args, "taskId")
+		if err != nil {
+			return nil, err
 		}
-		query.Add("status", status)
+		slug, err := workspaceSlug(c, args)
+		if err != nil {
+			return nil, err
+		}
+		return run(ctx, c, slug, strings.TrimSpace(id))
 	}
-	limit, ok, err := optIntRange(args, "limit", 1, 100)
-	if err != nil {
-		return nil, err
-	}
-	if ok {
-		query.Set("limit", strconv.FormatInt(limit, 10))
-	}
-	slug, err := taskWorkspace(c, args)
-	if err != nil {
-		return nil, err
-	}
-	return service.ListTasks(ctx, c, slug, channel, query)
 }
 
 func getTask(ctx context.Context, c *client.SyfoClient, args map[string]any) (any, error) {
@@ -123,7 +127,7 @@ func getTask(ctx context.Context, c *client.SyfoClient, args map[string]any) (an
 	if err != nil {
 		return nil, err
 	}
-	slug, err := taskWorkspace(c, args)
+	slug, err := workspaceSlug(c, args)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +139,7 @@ func removeTaskMarker(ctx context.Context, c *client.SyfoClient, args map[string
 	if err != nil {
 		return nil, err
 	}
-	slug, err := taskWorkspace(c, args)
+	slug, err := workspaceSlug(c, args)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +155,7 @@ func createTask(ctx context.Context, c *client.SyfoClient, args map[string]any) 
 	if err != nil {
 		return nil, err
 	}
-	slug, err := taskWorkspace(c, args)
+	slug, err := workspaceSlug(c, args)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +227,7 @@ func updateTask(ctx context.Context, c *client.SyfoClient, args map[string]any) 
 	if status == "" && len(fields) == 0 {
 		return nil, fmt.Errorf("Provide a status or at least one task detail to update")
 	}
-	slug, err := taskWorkspace(c, args)
+	slug, err := workspaceSlug(c, args)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +268,7 @@ func assignTask(ctx context.Context, c *client.SyfoClient, args map[string]any) 
 	default:
 		return nil, fmt.Errorf("Assignee must be a name, a type/id object, or null")
 	}
-	slug, err := taskWorkspace(c, args)
+	slug, err := workspaceSlug(c, args)
 	if err != nil {
 		return nil, err
 	}

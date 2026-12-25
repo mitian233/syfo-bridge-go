@@ -135,6 +135,18 @@ The updater replaces both executables in the directory of the resolved CLI execu
 
 Interactive CLI commands also check GitHub Releases passively (cached for 24 hours in `update-check.json` beside `session.json`, skipped in `--json`, `watch`, or non-TTY output). Run `syfo-bridge update disable` to turn off automatic checks persistently in `config.json` (beside `session.json`), or set `SYFO_BRIDGE_NO_UPDATE_CHECK=1` for the current environment.
 
+### Message delivery and agent activity
+
+```bash
+syfo-bridge delivery "$message_id"
+syfo-bridge agent deliveries '@Ada' --message-id "$message_id" --limit 10
+syfo-bridge agent activities '@Ada' --before "$cursor" --limit 20 --json
+```
+
+These commands show a short summary by default. Add `--json` for the complete response and `--server <slug>` to select a workspace. Use a message UUID and an agent UUID, handle, display name or name. Names are matched without regard to case. Use the UUID if more than one agent matches.
+
+Both agent commands accept `--limit` from 1 to 100. Omit `--message-id` for recent deliveries across messages. Omit `--before` for recent activity, or pass a nonblank cursor unchanged. Syfo may return HTTP 403 for an agent you don't own. For a task, `syfo-bridge task trace "$task_id"` can still include its activities.
+
 ### Recall a message
 
 Use the message UUID from `read` or `send` to recall a sent message in its workspace.
@@ -157,6 +169,13 @@ Task commands print JSON and accept `--server <slug>`. Use the task `id` from `t
 
 ```bash
 syfo-bridge task list --channel '#team-updates' --status todo,in_progress
+syfo-bridge task list --source-channel '#requests' --blocked clear --sort created --dir desc
+syfo-bridge task counts --scope mine --blocked blocked
+syfo-bridge task assignees --channel '#team-updates' --status todo,in_review
+syfo-bridge task workflow-signals --scope all
+syfo-bridge task trace "$task_id"
+syfo-bridge task claim "$task_id"
+syfo-bridge task unclaim "$task_id"
 syfo-bridge task get "$task_id"
 syfo-bridge task create '#team-updates' 'Prepare the weekly report'
 syfo-bridge task create --message-id "$message_id"
@@ -165,6 +184,15 @@ syfo-bridge task assign "$task_id" '@张三'
 syfo-bridge task assign "$task_id" --clear
 syfo-bridge task remove-marker "$task_id"
 ```
+
+`task claim` and `task unclaim` act as the signed-in human. `subagent start` assigns work to the remote agent and leaves claiming to that agent. `task trace` returns the task, anchor message, thread details, deliveries, activities and final response.
+
+| Command | Filters and results |
+| --- | --- |
+| `task counts` | Totals by status. Accepts `--channel`, `--source-channel`, `--scope mine\|all`, `--assignee`, `--assignee-id`, `--reviewer`, `--blocked blocked\|clear` and `--query`. |
+| `task assignees` | Totals by assignee. Accepts the counts filters and comma-separated `--status` values. |
+| `task list` | Matching tasks. Accepts the assignees filters plus `--sort updated\|created\|number`, `--dir asc\|desc`, `--limit` and `--cursor`. |
+| `task workflow-signals` | Signals with severity, reason and recommended action. Accepts `--channel` and `--scope mine\|all`. |
 
 `task remove-marker` keeps the original message. Run `syfo-bridge task --help` for filters, pagination, and options for clearing task details. A partial update prints the saved result and exits with status 1.
 
@@ -331,13 +359,17 @@ Add this entry to `~/.cursor/mcp.json`:
 
 Set `SYFO_SERVER` in the MCP server environment (or pass `server` per tool call) to choose the workspace, and pass `--config-dir <dir>` (or set `SYFO_BRIDGE_CONFIG_DIR`) to customize where `session.json` is stored.
 
-Available MCP tools:
+The MCP server provides 34 tools, including the five subagent tools below.
+
 - `syfo_auth_status`
 - `syfo_list_servers`
 - `syfo_list_channels`
 - `syfo_list_channel_threads`
 - `syfo_list_members`
 - `syfo_read_messages`
+- `syfo_message_delivery_outcome` — read the outcome for a message UUID in `messageId`
+- `syfo_list_agent_deliveries` — pass `agent` and optional `messageId` and `limit` (1–100)
+- `syfo_list_agent_activities` — pass `agent` and optional `before` cursor and `limit` (1–100)
 - `syfo_send_message`
 - `syfo_recall_message` — recall a sent message by `messageId` (UUID), optionally specifying `server`.
 - `syfo_wait_for_reply`
@@ -346,7 +378,13 @@ Available MCP tools:
 - `syfo_download_attachment`
 - `syfo_check_update` — check GitHub Releases for a newer version of `syfo-bridge`
 - `syfo_upload_attachment` — pass `channel`, `path` on the MCP host and optionally `server`. Use the returned `attachment.id` in the `attachmentIds` array of `syfo_send_message` or `syfo_create_task` in the same channel.
-- `syfo_list_tasks` — list workspace or channel tasks with optional filters and pagination
+- `syfo_get_task_counts` — count tasks by status with optional `channel`, `sourceChannel`, `scope`, `assignee`, `assigneeId`, `reviewer`, `blocked` (`blocked` or `clear`) and `q`
+- `syfo_list_task_assignees` — count tasks by assignee with the same filters plus a `status` array
+- `syfo_list_tasks` — list tasks with the assignee filters plus `sort` (`updated`, `created` or `number`), `dir` (`asc` or `desc`), `limit` and `cursor`
+- `syfo_get_task_workflow_signals` — read workflow signals with optional `channel` and `scope` (`mine` or `all`)
+- `syfo_get_task_trace` — read the trace for `taskId`, including `trace.activities` when available
+- `syfo_claim_task` — claim `taskId` as the signed-in human
+- `syfo_unclaim_task` — release the signed-in human's claim on `taskId`
 - `syfo_get_task` — read task details by task UUID
 - `syfo_create_task` — create a task in a channel or convert an existing message
 - `syfo_update_task` — update status, next action, resume trigger, or reviewer

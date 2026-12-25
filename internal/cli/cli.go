@@ -42,13 +42,24 @@ Usage:
   syfo-bridge watch [--target <target> | --channel <target>] [--server <slug>] [--json]
   syfo-bridge attachment <attachmentId> [--out <path>] [--overwrite] [--json]
   syfo-bridge recall <messageId> [--server <slug>] [--json]
+  syfo-bridge delivery <messageId> [--server <slug>] [--json]
+  syfo-bridge agent deliveries <agent> [--message-id <uuid>] [--limit N] [--server <slug>] [--json]
+  syfo-bridge agent activities <agent> [--before <cursor>] [--limit N] [--server <slug>] [--json]
   syfo-bridge upload <channel> <path> [--server <slug>] [--json]
   syfo-bridge version [--json]
   syfo-bridge update [--force] [--json]
   syfo-bridge update check [--json]
   syfo-bridge update enable|disable|status [--json]
 
-  syfo-bridge task list [--channel <target>] [--status <status,...>] [--scope mine|all] [--assignee <filter>] [--assignee-id <id>] [--query <q>] [--limit N] [--cursor <cursor>]
+  syfo-bridge task list [filters] [--status <status,...>] [--sort updated|created|number] [--dir asc|desc] [--limit N] [--cursor <cursor>]
+  syfo-bridge task counts [filters]
+  syfo-bridge task assignees [filters] [--status <status,...>]
+  Filters for list, counts and assignees: [--channel <target>] [--source-channel <target>] [--scope mine|all]
+    [--assignee <filter>] [--assignee-id <id>] [--reviewer <filter>] [--blocked blocked|clear] [--query <q>]
+  syfo-bridge task workflow-signals [--channel <target>] [--scope mine|all]
+  syfo-bridge task claim <taskId>
+  syfo-bridge task unclaim <taskId>
+  syfo-bridge task trace <taskId>
   syfo-bridge task get <taskId>
   syfo-bridge task create <channel> <title> [--mention <name>...] [--attachment-ids <id,...>] [--artifact-references <json>]
   syfo-bridge task create --message-id <id>
@@ -105,29 +116,40 @@ const maxSafeInt = int64(9007199254740991)
 
 var (
 	commandFlags = map[string][]string{
-		"auth status":        {},
-		"auth login":         {"email", "password", "password-stdin", "server"},
-		"auth set-cookie":    {"cookie", "server"},
-		"auth logout":        {},
-		"servers":            {},
-		"channels":           {"server", "threads", "unread", "query"},
-		"threads":            {"server", "limit", "cursor"},
-		"members":            {"server", "channel", "agents", "humans", "query"},
-		"read":               {"server", "limit", "before-seq", "after-seq"},
-		"send":               {"server", "file", "mention", "reply-to", "send-key", "wait-reply", "wait-sender", "attachment-ids"},
-		"dm":                 {"server", "limit", "send-key", "wait-reply", "wait-sender", "attachment-ids"},
-		"search":             {"server", "channel", "limit", "offset"},
-		"watch":              {"server", "target", "channel"},
-		"attachment":         {"out", "overwrite"},
-		"recall":             {"server"},
-		"upload":             {"server"},
-		"version":            {},
-		"update":             {"force"},
-		"update check":       {},
-		"update enable":      {},
-		"update disable":     {},
-		"update status":      {},
-		"task list":          {"server", "channel", "status", "scope", "assignee", "assignee-id", "query", "limit", "cursor"},
+		"auth status":      {},
+		"auth login":       {"email", "password", "password-stdin", "server"},
+		"auth set-cookie":  {"cookie", "server"},
+		"auth logout":      {},
+		"servers":          {},
+		"channels":         {"server", "threads", "unread", "query"},
+		"threads":          {"server", "limit", "cursor"},
+		"members":          {"server", "channel", "agents", "humans", "query"},
+		"read":             {"server", "limit", "before-seq", "after-seq"},
+		"send":             {"server", "file", "mention", "reply-to", "send-key", "wait-reply", "wait-sender", "attachment-ids"},
+		"dm":               {"server", "limit", "send-key", "wait-reply", "wait-sender", "attachment-ids"},
+		"search":           {"server", "channel", "limit", "offset"},
+		"watch":            {"server", "target", "channel"},
+		"attachment":       {"out", "overwrite"},
+		"recall":           {"server"},
+		"delivery":         {"server"},
+		"agent deliveries": {"server", "message-id", "limit"},
+		"agent activities": {"server", "before", "limit"},
+		"upload":           {"server"},
+		"version":          {},
+		"update":           {"force"},
+		"update check":     {},
+		"update enable":    {},
+		"update disable":   {},
+		"update status":    {},
+		"task list":        {"server", "channel", "source-channel", "status", "scope", "assignee", "assignee-id", "reviewer", "blocked", "query", "sort", "dir", "limit", "cursor"},
+		"task counts":      {"server", "channel", "source-channel", "scope", "assignee", "assignee-id", "reviewer", "blocked", "query"},
+		"task assignees":   {"server", "channel", "source-channel", "status", "scope", "assignee", "assignee-id", "reviewer", "blocked", "query"},
+
+		"task workflow-signals": {"server", "channel", "scope"},
+		"task claim":            {"server"},
+		"task unclaim":          {"server"},
+		"task trace":            {"server"},
+
 		"task get":           {"server"},
 		"task create":        {"server", "message-id", "mention", "attachment-ids", "artifact-references"},
 		"task update":        {"server", "status", "next-action", "resume-trigger", "reviewer-principal-id", "clear-next-action", "clear-resume-trigger", "clear-reviewer-principal-id"},
@@ -288,7 +310,7 @@ func parseArgs(argv []string) (*parsedArgs, error) {
 		sub = out.positionals[1]
 	}
 	command := cmd
-	if (cmd == "auth" || cmd == "task" || cmd == "subagent" || cmd == "update") && sub != "" {
+	if (cmd == "auth" || cmd == "agent" || cmd == "task" || cmd == "subagent" || cmd == "update") && sub != "" {
 		command = cmd + " " + sub
 	}
 	allowed, knownCmd := commandFlags[command]
@@ -916,6 +938,8 @@ func runInner(ctx context.Context, argv []string, ioStreams IO) (int, error) {
 			return 1, err
 		}
 		return 0, emitJSON(ioStreams.Stdout, result)
+	case "delivery", "agent":
+		return handleObservability(ctx, c, flags, ioStreams)
 	case "task":
 		return handleTask(ctx, c, flags, ioStreams)
 	case "subagent":
